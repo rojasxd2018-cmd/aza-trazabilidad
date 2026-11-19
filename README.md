@@ -1,0 +1,139 @@
+# AZA · Plataforma de trazabilidad de inspecciones (ES2)
+
+Implementación del diseño del informe *ES2 — Diseño de la solución · Aceros AZA*: una plataforma web que recibe los
+resultados de inspección del trefilado (API con clave por fuente), los valida, los relaciona con **receta, lote y batch**
+y los muestra según el rol (operador, supervisor, administrador).
+
+- **Backend:** Node.js + Express + TypeScript, validación con Zod, JWT de 15 min + refresh rotativo en cookie HttpOnly, Argon2id.
+- **Frontend:** React + TypeScript + Vite, React Router, Recharts. Guía visual de la sección 7 (tema claro/oscuro, móvil).
+- **Datos:** esquema de las 13 tablas del informe + los 7 ajustes propuestos (lotes, parámetros de receta, «sin receta», fuente de captura,
+  observaciones, rango 0–360°, índices).
+
+## Requisitos
+
+- **Node.js 22.13 o superior** (usa `node:sqlite`, incluido en Node; no hay que instalar ninguna base de datos).
+
+## Ejecutar (2 comandos)
+
+```bash
+npm install
+npm run dev        # API en :3000 y web en http://localhost:5173
+```
+
+Producción local (una sola URL, http://localhost:3000):
+
+```bash
+npm run build
+JWT_SECRET="<texto aleatorio de 32+ caracteres>" npm start
+```
+
+> En producción `JWT_SECRET` es obligatorio. Si se sirve por HTTPS, definir también `COOKIE_SECURE=true`.
+> Variables disponibles en `.env.example`.
+
+La primera vez se cargan **datos de ejemplo** (3 recetas, 4 lotes, 10 batches, 64 inspecciones; no son datos reales de Aceros AZA):
+
+| Rol | Correo | Clave |
+|---|---|---|
+| Operador | `operador@aza.demo` | `AzaDemo2026!` |
+| Supervisor | `supervisor@aza.demo` | `AzaDemo2026!` |
+| Administrador | `admin@aza.demo` | `AzaDemo2026!` |
+
+Clave de API del simulador (fuente `simulador-01`): `aza_demo_simulador_01_clave_de_desarrollo`.
+**Antes de un uso real:** `SEED_DEMO=false`, crear el primer administrador, y desactivar o rotar la fuente de ejemplo.
+
+> **Windows PowerShell:** si `npm` falla con «la ejecución de scripts está deshabilitada», usar `npm.cmd install` / `npm.cmd run dev`
+> o, una sola vez, `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+## Pantallas (sección 6 del informe)
+
+| Pantalla | Roles | Caso de uso |
+|---|---|---|
+| Inicio de sesión · cambio de clave temporal | todos | CU-01 |
+| Resultados recientes (últimas 24 h, se actualiza cada 10 s, muestra la tolerancia junto a la medición) | operador, supervisor, admin | CU-02 |
+| Histórico con filtros (período, lote, receta, estado) y paginación | supervisor, admin | CU-03 |
+| Trazabilidad (receta, tolerancia, parámetros, lote, batch, fuente) y observaciones | supervisor, admin | CU-04, CU-10 |
+| Dashboard (totales, % rechazo, gráfico por día, tasa por receta) | supervisor, admin | CU-05 |
+| Recetas y parámetros | admin edita · supervisor lee | CU-06 |
+| Lotes y batches | admin edita · supervisor lee | CU-07 |
+| Usuarios y roles · fuentes de captura · auditoría · registro de cargas | admin | CU-08 |
+| Simulador de captura (`/simulador`, usa clave de API) | sistema de captura | CU-09 |
+
+El menú cambia por rol, **pero la restricción real está en el servidor**: si un operador abre `/usuarios`, la API responde 403 y queda auditado.
+
+## API de carga (sistema de captura)
+
+```http
+POST /api/v1/inspecciones
+X-API-Key: <clave de la fuente>
+Content-Type: application/json
+
+{ "id_externo": "INS-0100", "batch": "B-0417", "medicion_angular": 12.4,
+  "resultado_informado": "APROBADO",            // opcional
+  "fecha_hora": "2026-10-30T15:00:00-03:00",    // opcional (por defecto, ahora)
+  "imagen": { "ruta": "capturas/f1.bmp", "frame": 42, "fps": 1660 } }   // opcional
+```
+
+| Código | Significado |
+|---|---|
+| 201 | Guardada. Devuelve `resultado` (`APROBADO` / `RECHAZADO` / `SIN_RECETA`) y el motivo |
+| 409 | `id_externo` repetido |
+| 422 | Rechazada: formato inválido, medición fuera de 0 ≤ x < 360, batch inexistente o cancelado |
+| 401 | Clave de API ausente, inválida o desactivada |
+
+La carga original se conserva siempre (también las rechazadas) en el registro de cargas. Con receta, el resultado se contrasta con su tolerancia
+angular; sin receta queda `SIN_RECETA`. Si la fuente informa un resultado, se respeta y el motivo anota si la tolerancia indicaría otro.
+
+Simulador por línea de comandos:
+
+```bash
+npm run simular -- --n 10 --intervalo 2000   # 10 inspecciones, una cada 2 s
+npm run simular -- --invalido                # casos que deben dar 201, 409 y 422
+# AZA_URL y AZA_API_KEY para apuntar a otro servidor o fuente
+```
+
+## Autorización (matriz de la sección 11)
+
+| Acción | Operador | Supervisor | Admin | Sistema |
+|---|:-:|:-:|:-:|:-:|
+| Resultados recientes | 24 h | sí | sí | — |
+| Histórico, trazabilidad, dashboard, observaciones | — | sí | sí | — |
+| Ver recetas, lotes, batches | — | solo lectura | sí | — |
+| Crear/modificar recetas, lotes, batches, usuarios; ver auditoría | — | — | sí | — |
+| Enviar inspección (API) | — | — | — | sí |
+
+Medidas de seguridad implementadas: denegar por defecto (`requireRole`), 401/403 auditados, Argon2id, bloqueo 15 min tras 5 intentos con mensaje único,
+tokens de renovación rotativos con detección de reutilización, clave temporal obligatoria de cambiar, claves de API guardadas solo como hash,
+consultas con parámetros (sin SQL concatenado), límite de tamaño y de tasa, cabeceras de seguridad (Helmet).
+
+Campos opcionales que envía la app de escritorio: `operador` (≤ 60) y `carpeta` (≤ 300) para trazabilidad; se ven en el detalle de la inspección.
+
+## Nube y base de datos
+
+`Dockerfile`, `docker-compose.yml` (Nginx + TLS) y CI están incluidos; **no se probaron en esta entrega**. Oracle/MongoDB tampoco están implementados:
+ver `docs/NUBE_Y_BASE_DE_DATOS.md` para el camino de migración y lo pendiente.
+
+## Pruebas
+
+```bash
+npm test      # 34 pruebas de API: carga 201/409/422, 401/403 por rol, bloqueo, refresh, trazabilidad, administración
+```
+
+## Diferencias respecto al informe (decisiones a confirmar con el equipo)
+
+1. **Base de datos:** el informe propone Oracle + MongoDB. Para que el proyecto corra sin instalar nada, esta entrega usa **SQLite** con el mismo
+   esquema; `carga_cruda` y `auditoria` hacen el papel de las colecciones de MongoDB. El acceso a datos está concentrado en `server/src/db.ts`
+   y las rutas usan SQL con parámetros, de modo que migrar a Oracle (`node-oracledb`) implica adaptar esa capa y el `SCHEMA`.
+2. **Inspección sin usuario:** las inspecciones cargadas por API no tienen `id_usuario` (las envía una fuente de captura, `id_fuente`).
+3. **Tolerancia angular:** se guarda como el parámetro `TOLERANCIA_ANGULAR` de la receta (mín./máx.). Son valores de ejemplo: el informe indica
+   que deben validarse con Aceros AZA.
+4. **No incluido** (el informe lo deja como mejora futura): almacenamiento de imágenes, WebSockets, caché. Docker/Nginx: escritos, sin probar.
+5. **Cámara:** el informe habla de ~1.660 fps y ~130 fotos por batch; la app `APP-AZA` captura 100 imágenes a 100 FPS. Conviene confirmar la cifra real.
+
+## Estructura
+
+```
+server/src/   app.ts · config.ts · db.ts (esquema) · security.ts (JWT, roles, API key, auditoría) · captura.ts (validación de cargas)
+              seed.ts (datos de ejemplo) · routes/{auth,inspecciones,dashboard,maestros,admin}.ts
+server/test/  api.test.ts            server/scripts/simulador.ts
+web/src/      App.tsx (sesión, rutas, menú por rol) · api.ts · ui.tsx · pages/*
+```
