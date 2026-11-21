@@ -3,6 +3,7 @@ import argon2 from 'argon2';
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import type { Config } from './config.js';
+import { envolver } from './asyncRouter.js';
 import type { Db } from './db.js';
 
 export type Rol = 'OPERADOR' | 'SUPERVISOR' | 'ADMINISTRADOR';
@@ -44,12 +45,12 @@ export function nuevaApiKey(): string {
   return 'aza_' + crypto.randomBytes(24).toString('base64url');
 }
 
-export function audit(
+export async function audit(
   db: Db,
   e: { id_usuario?: number | null; accion: string; tabla?: string; id_registro?: string | number; detalle?: unknown; origen?: string },
 ) {
   try {
-    db.run(
+    await db.run(
       'INSERT INTO auditoria (id_usuario, accion, tabla, id_registro, fecha_hora, detalle, origen) VALUES (?,?,?,?,?,?,?)',
       e.id_usuario ?? null,
       e.accion,
@@ -72,37 +73,37 @@ export function firmarAccess(cfg: Config, u: { id_usuario: number; rol: string }
 }
 
 export function authenticate(db: Db, cfg: Config) {
-  return (req: Request, res: Response, next: NextFunction) => {
+  return envolver(async (req: Request, res: Response, next: NextFunction) => {
     const h = req.headers.authorization ?? '';
     const token = h.startsWith('Bearer ') ? h.slice(7) : '';
-    const denegar = (motivo: string) => {
-      audit(db, { accion: 'ACCESO_SIN_SESION', detalle: { ruta: req.path, motivo }, origen: req.ip });
+    const denegar = async (motivo: string) => {
+      await audit(db, { accion: 'ACCESO_SIN_SESION', detalle: { ruta: req.path, motivo }, origen: req.ip });
       res.status(401).json({ error: 'Sesión no válida o vencida' });
     };
-    if (!token) return denegar('sin token');
+    if (!token) return await denegar('sin token');
     let payload: jwt.JwtPayload;
     try {
       payload = jwt.verify(token, cfg.jwtSecret, { algorithms: ['HS256'] }) as jwt.JwtPayload;
     } catch {
-      return denegar('token inválido');
+      return await denegar('token inválido');
     }
-    const u = db.get<{ id_usuario: number; correo: string; nombre: string; apellido: string; activo: number; rol: string }>(
+    const u = await db.get<{ id_usuario: number; correo: string; nombre: string; apellido: string; activo: number; rol: string }>(
       'SELECT u.id_usuario, u.correo, u.nombre, u.apellido, u.activo, r.nombre AS rol FROM usuario u JOIN rol r ON r.id_rol=u.id_rol WHERE u.id_usuario=?',
       Number(payload.sub),
     );
-    if (!u || !u.activo) return denegar('usuario inactivo');
+    if (!u || !u.activo) return await denegar('usuario inactivo');
     // El rol se lee siempre de la base: un cambio de rol surte efecto de inmediato.
     req.user = { id: u.id_usuario, rol: u.rol as Rol, correo: u.correo, nombre: `${u.nombre} ${u.apellido}` };
     next();
-  };
+  });
 }
 
 /** Denegar por defecto: una ruta sin roles declarados no deja pasar a nadie. */
 export const requireRole =
   (db: Db, ...roles: Rol[]) =>
-  (req: Request, res: Response, next: NextFunction) => {
+  async (req: Request, res: Response, next: NextFunction) => {
     if (req.user && roles.includes(req.user.rol)) return next();
-    audit(db, {
+    await audit(db, {
       id_usuario: req.user?.id,
       accion: 'ACCESO_DENEGADO',
       detalle: { ruta: `${req.method} ${req.originalUrl.split('?')[0]}`, rol: req.user?.rol },
@@ -112,21 +113,21 @@ export const requireRole =
   };
 
 export function authApiKey(db: Db) {
-  return async (req: Request, res: Response, next: NextFunction) => {
+  return envolver(async (req: Request, res: Response, next: NextFunction) => {
     const key = String(req.headers['x-api-key'] ?? '');
     if (!key) {
-      audit(db, { accion: 'API_KEY_AUSENTE', origen: req.ip });
+      await audit(db, { accion: 'API_KEY_AUSENTE', origen: req.ip });
       return res.status(401).json({ error: 'Falta la clave de API' });
     }
-    const f = db.get<{ id_fuente: number; nombre: string; activa: number }>(
+    const f = await db.get<{ id_fuente: number; nombre: string; activa: number }>(
       'SELECT id_fuente, nombre, activa FROM fuente_captura WHERE hash_clave = ?',
       sha256(key),
     );
     if (!f || !f.activa) {
-      audit(db, { accion: 'API_KEY_INVALIDA', origen: req.ip });
+      await audit(db, { accion: 'API_KEY_INVALIDA', origen: req.ip });
       return res.status(401).json({ error: 'Clave de API no válida' });
     }
     req.fuente = { id: f.id_fuente, nombre: f.nombre };
     next();
-  };
+  });
 }

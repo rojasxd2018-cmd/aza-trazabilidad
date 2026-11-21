@@ -14,8 +14,8 @@ async function login(correo: string, clave = DEMO_CLAVE) {
 }
 
 beforeAll(async () => {
-  db = new Db(':memory:');
-  seedBase(db);
+  db = await Db.open(':memory:');
+  await seedBase(db);
   await seedDemo(db);
   app = buildApp(db, loadConfig({ jwtSecret: 'x'.repeat(40), loginRateLimit: 1000 }));
   for (const rol of ['operador', 'supervisor', 'admin']) {
@@ -64,18 +64,18 @@ describe('captura (API de carga, CU-09)', () => {
     expect(r.status).toBe(422);
   });
 
-  it('conserva la carga original de las rechazadas en carga_cruda', () => {
-    const n = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM carga_cruda WHERE codigo_http=422")!.n;
+  it('conserva la carga original de las rechazadas en carga_cruda', async () => {
+    const n = (await db.get<{ n: number }>("SELECT COUNT(*) AS n FROM carga_cruda WHERE codigo_http=422"))!.n;
     expect(n).toBeGreaterThanOrEqual(7);
-    expect(db.get("SELECT 1 FROM inspeccion WHERE id_externo='T-5'")).toBeUndefined();
+    expect(await db.get("SELECT 1 FROM inspeccion WHERE id_externo='T-5'")).toBeUndefined();
   });
 
   it('401 con clave de API ausente, invalida o desactivada', async () => {
     expect((await request(app).post('/api/v1/inspecciones').send({})).status).toBe(401);
     expect((await post({}, 'clave-falsa')).status).toBe(401);
-    db.run("UPDATE fuente_captura SET activa=0 WHERE nombre='simulador-01'");
+    await db.run("UPDATE fuente_captura SET activa=0 WHERE nombre='simulador-01'");
     expect((await post({ id_externo: 'T-11', batch: 'B-0411', medicion_angular: 5 })).status).toBe(401);
-    db.run("UPDATE fuente_captura SET activa=1 WHERE nombre='simulador-01'");
+    await db.run("UPDATE fuente_captura SET activa=1 WHERE nombre='simulador-01'");
   });
 
   it('la clave de API no sirve para leer datos', async () => {
@@ -99,8 +99,8 @@ describe('autenticacion y autorizacion (matriz de la seccion 11)', () => {
     expect(obs.status).toBe(403);
   });
 
-  it('el 403 queda en la auditoria', () => {
-    expect(db.get("SELECT 1 FROM auditoria WHERE accion='ACCESO_DENEGADO'")).toBeTruthy();
+  it('el 403 queda en la auditoria', async () => {
+    expect(await db.get("SELECT 1 FROM auditoria WHERE accion='ACCESO_DENEGADO'")).toBeTruthy();
   });
 
   it('el supervisor ve historico, trazabilidad y dashboard; recetas solo lectura; sin usuarios', async () => {
@@ -126,21 +126,21 @@ describe('autenticacion y autorizacion (matriz de la seccion 11)', () => {
     expect(a.body).toEqual(b.body);
     for (let i = 0; i < 4; i++) await login('reemplazo-bloq@aza.demo', 'mala'); // correo inexistente: no bloquea
     // usuario real: 5 fallos seguidos
-    db.run("UPDATE usuario SET intentos_fallidos=0 WHERE correo='supervisor@aza.demo'");
+    await db.run("UPDATE usuario SET intentos_fallidos=0 WHERE correo='supervisor@aza.demo'");
     for (let i = 0; i < 5; i++) await login('supervisor@aza.demo', 'incorrecta');
     const bloqueado = await login('supervisor@aza.demo'); // incluso con la clave correcta
     expect(bloqueado.status).toBe(429);
-    db.run("UPDATE usuario SET bloqueado_hasta=NULL, intentos_fallidos=0 WHERE correo='supervisor@aza.demo'");
+    await db.run("UPDATE usuario SET bloqueado_hasta=NULL, intentos_fallidos=0 WHERE correo='supervisor@aza.demo'");
     expect((await login('supervisor@aza.demo')).status).toBe(200);
   });
 
   it('usuario desactivado no inicia sesion ni usa un token anterior', async () => {
     expect((await login('reemplazo@aza.demo')).status).toBe(401);
-    const adm = db.get<{ id_usuario: number }>("SELECT id_usuario FROM usuario WHERE correo='operador@aza.demo'")!;
+    const adm = (await db.get<{ id_usuario: number }>("SELECT id_usuario FROM usuario WHERE correo='operador@aza.demo'"))!;
     const tmp = await login('operador@aza.demo');
-    db.run('UPDATE usuario SET activo=0 WHERE id_usuario=?', adm.id_usuario);
+    await db.run('UPDATE usuario SET activo=0 WHERE id_usuario=?', adm.id_usuario);
     expect((await request(app).get('/api/inspecciones/recientes').set({ Authorization: `Bearer ${tmp.body.accessToken}` })).status).toBe(401);
-    db.run('UPDATE usuario SET activo=1 WHERE id_usuario=?', adm.id_usuario);
+    await db.run('UPDATE usuario SET activo=1 WHERE id_usuario=?', adm.id_usuario);
   });
 });
 
@@ -237,7 +237,7 @@ describe('administracion', () => {
     expect((await login('ana@aza.demo', 'UnaClaveNueva2026')).body.usuario.debe_cambiar_clave).toBe(false);
     expect((await request(app).post('/api/usuarios').set(auth('admin')).send({ nombre: 'Ana', apellido: 'Pérez', correo: 'ana@aza.demo', rol: 'OPERADOR' })).status).toBe(409);
     await request(app).patch(`/api/usuarios/${c.body.id_usuario}`).set(auth('admin')).send({ rol: 'SUPERVISOR' });
-    expect(db.get("SELECT 1 FROM auditoria WHERE accion='USUARIO_MODIFICADO'")).toBeTruthy();
+    expect(await db.get("SELECT 1 FROM auditoria WHERE accion='USUARIO_MODIFICADO'")).toBeTruthy();
   });
 
   it('un administrador no puede quitarse su propio acceso', async () => {
@@ -248,7 +248,7 @@ describe('administracion', () => {
   it('fuentes: la clave se muestra una vez y solo se guarda su hash', async () => {
     const f = await request(app).post('/api/fuentes').set(auth('admin')).send({ nombre: 'linea-2' });
     expect(f.status).toBe(201);
-    const fila = db.get<{ hash_clave: string }>("SELECT hash_clave FROM fuente_captura WHERE nombre='linea-2'")!;
+    const fila = (await db.get<{ hash_clave: string }>("SELECT hash_clave FROM fuente_captura WHERE nombre='linea-2'"))!;
     expect(fila.hash_clave).not.toBe(f.body.api_key);
     const r = await request(app).post('/api/v1/inspecciones').set('X-API-Key', f.body.api_key).send({ id_externo: 'L2-1', batch: 'B-0412', medicion_angular: 12 });
     expect(r.status).toBe(201);
@@ -271,11 +271,11 @@ describe('integracion con la app de escritorio (operador y carpeta de origen)', 
     expect((await post({ id_externo: 'APP-2', batch: 'B-0411', medicion_angular: 12, operador: 'x'.repeat(61) })).status).toBe(422);
   });
 
-  it('migra una base antigua sin las columnas nuevas', () => {
-    const old = new Db(':memory:');
-    old.raw.exec('ALTER TABLE inspeccion DROP COLUMN operador_origen; ALTER TABLE inspeccion DROP COLUMN carpeta_origen;');
-    (old as any).migrar();
-    const cols = old.all<any>('PRAGMA table_info(inspeccion)').map((c) => c.name);
+  it('migra una base antigua sin las columnas nuevas', async () => {
+    const old = await Db.open(':memory:');
+    old.raw!.exec('ALTER TABLE inspeccion DROP COLUMN operador_origen; ALTER TABLE inspeccion DROP COLUMN carpeta_origen;');
+    await (old as any).migrar();
+    const cols = (await old.all<any>('PRAGMA table_info(inspeccion)')).map((c) => c.name);
     expect(cols).toContain('operador_origen');
     expect(cols).toContain('carpeta_origen');
   });

@@ -1,5 +1,5 @@
-# Despliegue en una VM Linux (AWS EC2): Nginx (HTTP) -> API Node -> volumen con la base.
-# Uso: cp .env.example .env  (definir JWT_SECRET)  y  docker compose up -d --build
+# Despliegue en una VM Linux (AWS EC2): Nginx (HTTP) -> API Node -> PostgreSQL (AWS RDS).
+# Uso: crear .env (ver .env.example) y  docker compose up -d --build
 # Para HTTPS: usar deploy/nginx.conf, montar ./deploy/certs y poner COOKIE_SECURE=true en .env.
 services:
   api:
@@ -7,11 +7,14 @@ services:
     restart: unless-stopped
     environment:
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET en .env (32+ caracteres aleatorios)}
+      DATABASE_URL: ${DATABASE_URL:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       TRUST_PROXY: uniquelocal
       SEED_DEMO: ${SEED_DEMO:-false}
+      SEED_CLAVE: ${SEED_CLAVE:-}
+      SEED_API_KEY: ${SEED_API_KEY:-}
     volumes:
-      - aza-data:/data
+      - aza-data:/data   # solo se usa si no hay DATABASE_URL (SQLite)
     expose: ["3000"]
   nginx:
     image: nginx:1.27-alpine

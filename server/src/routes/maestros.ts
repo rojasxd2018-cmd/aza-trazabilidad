@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { asyncRouter } from '../asyncRouter.js';
 import { z } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db.js';
@@ -55,20 +55,20 @@ const esUnico = (e: unknown) => /UNIQUE constraint failed/i.test(String((e as Er
 const esFk = (e: unknown) => /FOREIGN KEY constraint failed/i.test(String((e as Error)?.message));
 
 export function maestrosRouter(db: Db, _cfg: Config) {
-  const r = Router();
+  const r = asyncRouter();
   const lectura = requireRole(db, 'SUPERVISOR', 'ADMINISTRADOR'); // supervisor: solo lectura
   const admin = requireRole(db, 'ADMINISTRADOR');
 
-  r.get('/catalogos', lectura, (_req, res) => {
+  r.get('/catalogos', lectura, async (_req, res) => {
     res.json({
-      productos: db.all('SELECT id_producto, codigo, nombre FROM producto WHERE activo=1 ORDER BY codigo'),
-      materialidades: db.all('SELECT id_materialidad, codigo, nombre FROM materialidad WHERE activo=1 ORDER BY codigo'),
+      productos: await db.all('SELECT id_producto, codigo, nombre FROM producto WHERE activo=1 ORDER BY codigo'),
+      materialidades: await db.all('SELECT id_materialidad, codigo, nombre FROM materialidad WHERE activo=1 ORDER BY codigo'),
     });
   });
 
   /* ---------------- Recetas (CU-06) ---------------- */
-  const recetaCompleta = (id: number) => {
-    const rc = db.get<any>(
+  const recetaCompleta = async (id: number) => {
+    const rc = await db.get<any>(
       `SELECT r.id_receta, r.codigo, r.descripcion, r.espesor, r.unidad_espesor, r.version, r.activa,
               r.id_producto, r.id_materialidad, p.nombre AS producto, m.nombre AS materialidad
        FROM receta r JOIN producto p ON p.id_producto=r.id_producto JOIN materialidad m ON m.id_materialidad=r.id_materialidad
@@ -76,7 +76,7 @@ export function maestrosRouter(db: Db, _cfg: Config) {
       id,
     );
     if (!rc) return null;
-    const params = db.all<any>('SELECT nombre, valor_min, valor_max, unidad FROM parametro_receta WHERE id_receta=? ORDER BY nombre', id);
+    const params = await db.all<any>('SELECT nombre, valor_min, valor_max, unidad FROM parametro_receta WHERE id_receta=? ORDER BY nombre', id);
     const tol = params.find((p) => p.nombre === 'TOLERANCIA_ANGULAR');
     return {
       ...rc,
@@ -87,38 +87,38 @@ export function maestrosRouter(db: Db, _cfg: Config) {
     };
   };
 
-  const guardarParametros = (id: number, d: z.infer<typeof recetaSchema>) => {
-    db.run('DELETE FROM parametro_receta WHERE id_receta=?', id);
-    db.run(
+  const guardarParametros = async (id: number, d: z.infer<typeof recetaSchema>) => {
+    await db.run('DELETE FROM parametro_receta WHERE id_receta=?', id);
+    await db.run(
       'INSERT INTO parametro_receta (id_receta, nombre, valor_min, valor_max, unidad) VALUES (?,?,?,?,?)',
       id, 'TOLERANCIA_ANGULAR', d.tolerancia_min, d.tolerancia_max, '°',
     );
     for (const p of d.parametros) {
       if (p.nombre.toUpperCase() === 'TOLERANCIA_ANGULAR') continue;
-      db.run('INSERT INTO parametro_receta (id_receta, nombre, valor_min, valor_max, unidad) VALUES (?,?,?,?,?)', id, p.nombre, p.valor_min ?? null, p.valor_max ?? null, p.unidad ?? null);
+      await db.run('INSERT INTO parametro_receta (id_receta, nombre, valor_min, valor_max, unidad) VALUES (?,?,?,?,?)', id, p.nombre, p.valor_min ?? null, p.valor_max ?? null, p.unidad ?? null);
     }
   };
 
-  r.get('/recetas', lectura, (_req, res) => {
-    const ids = db.all<{ id_receta: number }>('SELECT id_receta FROM receta ORDER BY codigo');
-    res.json(ids.map((x) => recetaCompleta(x.id_receta)));
+  r.get('/recetas', lectura, async (_req, res) => {
+    const ids = await db.all<{ id_receta: number }>('SELECT id_receta FROM receta ORDER BY codigo');
+    res.json(await Promise.all(ids.map((x) => recetaCompleta(x.id_receta))));
   });
 
-  r.post('/recetas', admin, (req, res) => {
+  r.post('/recetas', admin, async (req, res) => {
     const p = recetaSchema.safeParse(req.body);
     if (!p.success) return res.status(422).json({ error: errMsg(p.error) });
     const d = p.data;
     try {
-      const id = db.tx(() => {
-        const ins = db.run(
+      const id = await db.tx(async () => {
+        const ins = await db.run(
           'INSERT INTO receta (id_producto, id_materialidad, codigo, espesor, unidad_espesor, descripcion, version, activa, fecha_creacion) VALUES (?,?,?,?,?,?,1,1,?)',
           d.id_producto, d.id_materialidad, d.codigo, d.espesor, d.unidad_espesor, d.descripcion, nowIso(),
         );
-        guardarParametros(ins.id, d);
+        await guardarParametros(ins.id, d);
         return ins.id;
       });
-      audit(db, { id_usuario: req.user!.id, accion: 'RECETA_CREADA', tabla: 'receta', id_registro: id, detalle: { codigo: d.codigo }, origen: req.ip });
-      res.status(201).json(recetaCompleta(id));
+      await audit(db, { id_usuario: req.user!.id, accion: 'RECETA_CREADA', tabla: 'receta', id_registro: id, detalle: { codigo: d.codigo }, origen: req.ip });
+      res.status(201).json(await recetaCompleta(id));
     } catch (e) {
       if (esUnico(e)) return res.status(409).json({ error: `Ya existe una receta con el código "${d.codigo}"` });
       if (esFk(e)) return res.status(422).json({ error: 'Producto o materialidad inexistente' });
@@ -126,46 +126,46 @@ export function maestrosRouter(db: Db, _cfg: Config) {
     }
   });
 
-  r.put('/recetas/:id', admin, (req, res) => {
+  r.put('/recetas/:id', admin, async (req, res) => {
     const id = Number(req.params.id);
     const p = recetaSchema.safeParse(req.body);
     if (!p.success) return res.status(422).json({ error: errMsg(p.error) });
-    if (!db.get('SELECT 1 FROM receta WHERE id_receta=?', id)) return res.status(404).json({ error: 'Receta no encontrada' });
+    if (!await db.get('SELECT 1 FROM receta WHERE id_receta=?', id)) return res.status(404).json({ error: 'Receta no encontrada' });
     const d = p.data;
     try {
-      db.tx(() => {
-        db.run(
+      await db.tx(async () => {
+        await db.run(
           'UPDATE receta SET id_producto=?, id_materialidad=?, codigo=?, espesor=?, unidad_espesor=?, descripcion=?, version=version+1 WHERE id_receta=?',
           d.id_producto, d.id_materialidad, d.codigo, d.espesor, d.unidad_espesor, d.descripcion, id,
         );
-        guardarParametros(id, d);
+        await guardarParametros(id, d);
       });
     } catch (e) {
       if (esUnico(e)) return res.status(409).json({ error: `Ya existe una receta con el código "${d.codigo}"` });
       if (esFk(e)) return res.status(422).json({ error: 'Producto o materialidad inexistente' });
       throw e;
     }
-    audit(db, { id_usuario: req.user!.id, accion: 'RECETA_MODIFICADA', tabla: 'receta', id_registro: id, detalle: { codigo: d.codigo, tol: [d.tolerancia_min, d.tolerancia_max] }, origen: req.ip });
-    res.json(recetaCompleta(id));
+    await audit(db, { id_usuario: req.user!.id, accion: 'RECETA_MODIFICADA', tabla: 'receta', id_registro: id, detalle: { codigo: d.codigo, tol: [d.tolerancia_min, d.tolerancia_max] }, origen: req.ip });
+    res.json(await recetaCompleta(id));
   });
 
   // Baja logica: la trazabilidad historica no se rompe (RNF 05). Una receta con batches no se borra.
-  r.patch('/recetas/:id/activa', admin, (req, res) => {
+  r.patch('/recetas/:id/activa', admin, async (req, res) => {
     const id = Number(req.params.id);
     const p = z.object({ activa: z.boolean() }).safeParse(req.body);
     if (!p.success) return res.status(422).json({ error: 'Falta el campo activa' });
-    const ch = db.run('UPDATE receta SET activa=? WHERE id_receta=?', p.data.activa ? 1 : 0, id);
+    const ch = await db.run('UPDATE receta SET activa=? WHERE id_receta=?', p.data.activa ? 1 : 0, id);
     if (!ch.changes) return res.status(404).json({ error: 'Receta no encontrada' });
-    audit(db, { id_usuario: req.user!.id, accion: p.data.activa ? 'RECETA_ACTIVADA' : 'RECETA_DADA_DE_BAJA', tabla: 'receta', id_registro: id, origen: req.ip });
-    res.json(recetaCompleta(id));
+    await audit(db, { id_usuario: req.user!.id, accion: p.data.activa ? 'RECETA_ACTIVADA' : 'RECETA_DADA_DE_BAJA', tabla: 'receta', id_registro: id, origen: req.ip });
+    res.json(await recetaCompleta(id));
   });
 
-  r.delete('/recetas/:id', admin, (req, res) => {
+  r.delete('/recetas/:id', admin, async (req, res) => {
     const id = Number(req.params.id);
     try {
-      db.tx(() => {
-        db.run('DELETE FROM parametro_receta WHERE id_receta=?', id);
-        const d = db.run('DELETE FROM receta WHERE id_receta=?', id);
+      await db.tx(async () => {
+        await db.run('DELETE FROM parametro_receta WHERE id_receta=?', id);
+        const d = await db.run('DELETE FROM receta WHERE id_receta=?', id);
         if (!d.changes) throw Object.assign(new Error('nf'), { nf: true });
       });
     } catch (e: any) {
@@ -173,14 +173,14 @@ export function maestrosRouter(db: Db, _cfg: Config) {
       if (esFk(e)) return res.status(409).json({ error: 'La receta tiene batches asociados; désela de baja en vez de borrarla' });
       throw e;
     }
-    audit(db, { id_usuario: req.user!.id, accion: 'RECETA_ELIMINADA', tabla: 'receta', id_registro: id, origen: req.ip });
+    await audit(db, { id_usuario: req.user!.id, accion: 'RECETA_ELIMINADA', tabla: 'receta', id_registro: id, origen: req.ip });
     res.json({ ok: true });
   });
 
   /* ---------------- Lotes y batches (CU-07) ---------------- */
-  r.get('/lotes', lectura, (_req, res) => {
+  r.get('/lotes', lectura, async (_req, res) => {
     res.json(
-      db.all(
+      await db.all(
         `SELECT l.id_lote, l.codigo, l.descripcion, l.fecha_creacion,
                 (SELECT COUNT(*) FROM batch b WHERE b.id_lote=l.id_lote) AS batches
          FROM lote l ORDER BY l.codigo`,
@@ -188,12 +188,12 @@ export function maestrosRouter(db: Db, _cfg: Config) {
     );
   });
 
-  r.post('/lotes', admin, (req, res) => {
+  r.post('/lotes', admin, async (req, res) => {
     const p = loteSchema.safeParse(req.body);
     if (!p.success) return res.status(422).json({ error: errMsg(p.error) });
     try {
-      const ins = db.run('INSERT INTO lote (codigo, descripcion, fecha_creacion) VALUES (?,?,?)', p.data.codigo, p.data.descripcion ?? null, nowIso());
-      audit(db, { id_usuario: req.user!.id, accion: 'LOTE_CREADO', tabla: 'lote', id_registro: ins.id, detalle: { codigo: p.data.codigo }, origen: req.ip });
+      const ins = await db.run('INSERT INTO lote (codigo, descripcion, fecha_creacion) VALUES (?,?,?)', p.data.codigo, p.data.descripcion ?? null, nowIso());
+      await audit(db, { id_usuario: req.user!.id, accion: 'LOTE_CREADO', tabla: 'lote', id_registro: ins.id, detalle: { codigo: p.data.codigo }, origen: req.ip });
       res.status(201).json({ id_lote: ins.id });
     } catch (e) {
       if (esUnico(e)) return res.status(409).json({ error: `Ya existe un lote con el código "${p.data.codigo}"` });
@@ -201,13 +201,13 @@ export function maestrosRouter(db: Db, _cfg: Config) {
     }
   });
 
-  r.put('/lotes/:id', admin, (req, res) => {
+  r.put('/lotes/:id', admin, async (req, res) => {
     const p = loteSchema.safeParse(req.body);
     if (!p.success) return res.status(422).json({ error: errMsg(p.error) });
     try {
-      const ch = db.run('UPDATE lote SET codigo=?, descripcion=? WHERE id_lote=?', p.data.codigo, p.data.descripcion ?? null, Number(req.params.id));
+      const ch = await db.run('UPDATE lote SET codigo=?, descripcion=? WHERE id_lote=?', p.data.codigo, p.data.descripcion ?? null, Number(req.params.id));
       if (!ch.changes) return res.status(404).json({ error: 'Lote no encontrado' });
-      audit(db, { id_usuario: req.user!.id, accion: 'LOTE_MODIFICADO', tabla: 'lote', id_registro: req.params.id, origen: req.ip });
+      await audit(db, { id_usuario: req.user!.id, accion: 'LOTE_MODIFICADO', tabla: 'lote', id_registro: req.params.id, origen: req.ip });
       res.json({ ok: true });
     } catch (e) {
       if (esUnico(e)) return res.status(409).json({ error: `Ya existe un lote con el código "${p.data.codigo}"` });
@@ -215,9 +215,9 @@ export function maestrosRouter(db: Db, _cfg: Config) {
     }
   });
 
-  r.get('/batches', lectura, (_req, res) => {
+  r.get('/batches', lectura, async (_req, res) => {
     res.json(
-      db.all(
+      await db.all(
         `SELECT b.id_batch, b.codigo, b.estado, b.cantidad_palanquillas, b.fecha_inicio, b.fecha_fin,
                 b.id_lote, l.codigo AS lote, b.id_receta, r.codigo AS receta,
                 (SELECT COUNT(*) FROM inspeccion i WHERE i.id_batch=b.id_batch) AS inspecciones
@@ -227,16 +227,16 @@ export function maestrosRouter(db: Db, _cfg: Config) {
     );
   });
 
-  r.post('/batches', admin, (req, res) => {
+  r.post('/batches', admin, async (req, res) => {
     const p = batchSchema.safeParse(req.body);
     if (!p.success) return res.status(422).json({ error: errMsg(p.error) });
     const d = p.data;
     try {
-      const ins = db.run(
+      const ins = await db.run(
         'INSERT INTO batch (id_lote, id_receta, codigo, fecha_inicio, fecha_fin, cantidad_palanquillas, estado) VALUES (?,?,?,?,?,?,?)',
         d.id_lote, d.id_receta, d.codigo, d.fecha_inicio ?? nowIso(), d.fecha_fin ?? null, d.cantidad_palanquillas, d.estado,
       );
-      audit(db, { id_usuario: req.user!.id, accion: 'BATCH_CREADO', tabla: 'batch', id_registro: ins.id, detalle: { codigo: d.codigo }, origen: req.ip });
+      await audit(db, { id_usuario: req.user!.id, accion: 'BATCH_CREADO', tabla: 'batch', id_registro: ins.id, detalle: { codigo: d.codigo }, origen: req.ip });
       res.status(201).json({ id_batch: ins.id });
     } catch (e) {
       if (esUnico(e)) return res.status(409).json({ error: `Ya existe un batch con el código "${d.codigo}"` });
@@ -245,15 +245,15 @@ export function maestrosRouter(db: Db, _cfg: Config) {
     }
   });
 
-  r.put('/batches/:id', admin, (req, res) => {
+  r.put('/batches/:id', admin, async (req, res) => {
     const p = batchSchema.safeParse(req.body);
     if (!p.success) return res.status(422).json({ error: errMsg(p.error) });
     const d = p.data;
     const id = Number(req.params.id);
-    const actual = db.get<any>('SELECT fecha_inicio FROM batch WHERE id_batch=?', id);
+    const actual = await db.get<any>('SELECT fecha_inicio FROM batch WHERE id_batch=?', id);
     if (!actual) return res.status(404).json({ error: 'Batch no encontrado' });
     try {
-      db.run(
+      await db.run(
         'UPDATE batch SET id_lote=?, id_receta=?, codigo=?, fecha_inicio=?, fecha_fin=?, cantidad_palanquillas=?, estado=? WHERE id_batch=?',
         d.id_lote, d.id_receta, d.codigo, d.fecha_inicio ?? actual.fecha_inicio, d.fecha_fin ?? null, d.cantidad_palanquillas, d.estado, id,
       );
@@ -262,7 +262,7 @@ export function maestrosRouter(db: Db, _cfg: Config) {
       if (esFk(e)) return res.status(422).json({ error: 'Lote o receta inexistente' });
       throw e;
     }
-    audit(db, { id_usuario: req.user!.id, accion: 'BATCH_MODIFICADO', tabla: 'batch', id_registro: id, detalle: { estado: d.estado, receta: d.id_receta }, origen: req.ip });
+    await audit(db, { id_usuario: req.user!.id, accion: 'BATCH_MODIFICADO', tabla: 'batch', id_registro: id, detalle: { estado: d.estado, receta: d.id_receta }, origen: req.ip });
     res.json({ ok: true });
   });
 

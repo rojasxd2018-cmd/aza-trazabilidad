@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { asyncRouter } from '../asyncRouter.js';
 import { z } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db.js';
@@ -8,15 +8,15 @@ const PERIODOS: Record<string, number> = { '24h': 1, '7d': 7, '30d': 30 };
 const q = z.object({ periodo: z.enum(['24h', '7d', '30d']).default('7d') });
 
 export function dashboardRouter(db: Db, cfg: Config) {
-  const r = Router();
+  const r = asyncRouter();
   // CU-05: indicadores (supervisor y administrador).
-  r.get('/dashboard', requireRole(db, 'SUPERVISOR', 'ADMINISTRADOR'), (req, res) => {
+  r.get('/dashboard', requireRole(db, 'SUPERVISOR', 'ADMINISTRADOR'), async (req, res) => {
     const p = q.safeParse(req.query);
     if (!p.success) return res.status(422).json({ error: 'Periodo no válido' });
     const dias = PERIODOS[p.data.periodo];
     const desde = new Date(Date.now() - dias * 24 * 3600 * 1000).toISOString();
 
-    const filas = db.all<{ fecha: string; estado: string; receta: string | null }>(
+    const filas = await db.all<{ fecha: string; estado: string; receta: string | null }>(
       `SELECT i.fecha_inicio AS fecha, res.resultado AS estado, r.codigo AS receta
        FROM inspeccion i JOIN resultado res ON res.id_inspeccion=i.id_inspeccion
        JOIN batch b ON b.id_batch=i.id_batch LEFT JOIN receta r ON r.id_receta=b.id_receta

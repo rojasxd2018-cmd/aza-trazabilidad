@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { asyncRouter, envolver } from './asyncRouter.js';
 import { registrarInspeccion } from './captura.js';
 import type { Config } from './config.js';
 import type { Db } from './db.js';
@@ -44,13 +45,13 @@ export function buildApp(db: Db, cfg: Config) {
 
   // Sistema de captura: clave de API propia, solo puede hacer POST de inspecciones (H-U 07, CU-09).
   const cargaLimiter = rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: true, legacyHeaders: false });
-  app.post('/api/v1/inspecciones', cargaLimiter, authApiKey(db), (req, res) => {
-    const out = registrarInspeccion(db, req.fuente!, req.body);
+  app.post('/api/v1/inspecciones', cargaLimiter, authApiKey(db), envolver(async (req, res) => {
+    const out = await registrarInspeccion(db, req.fuente!, req.body);
     res.status(out.status).json(out.body);
-  });
+  }));
 
   // Toda la demas API exige token valido (401) y cada ruta declara sus roles (403).
-  const api = express.Router();
+  const api = asyncRouter();
   api.use(authenticate(db, cfg));
   api.use(inspeccionesRouter(db, cfg));
   api.use(dashboardRouter(db, cfg));

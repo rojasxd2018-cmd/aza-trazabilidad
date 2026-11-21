@@ -39,9 +39,9 @@ const ESTADO_POR_RESULTADO: Record<string, string> = {
  * (tambien las rechazadas) en `carga_cruda`; la inspeccion validada va a las
  * tablas relacionales. Respuestas: 201 guardada, 409 repetida, 422 rechazada.
  */
-export function registrarInspeccion(db: Db, fuente: { id: number; nombre: string }, raw: unknown): RespuestaCarga {
-  const guardarCruda = (codigo: number, error: string | null, idExterno: string | null) => {
-    db.run(
+export async function registrarInspeccion(db: Db, fuente: { id: number; nombre: string }, raw: unknown): Promise<RespuestaCarga> {
+  const guardarCruda = async (codigo: number, error: string | null, idExterno: string | null) => {
+    await db.run(
       'INSERT INTO carga_cruda (id_fuente, id_externo, recibido, payload, codigo_http, error) VALUES (?,?,?,?,?,?)',
       fuente.id,
       idExterno,
@@ -57,26 +57,26 @@ export function registrarInspeccion(db: Db, fuente: { id: number; nombre: string
   const parsed = cargaSchema.safeParse(raw);
   if (!parsed.success) {
     const detalle = parsed.error.issues.map((i) => `${i.path.join('.') || 'cuerpo'}: ${i.message}`);
-    guardarCruda(422, detalle.join('; '), idRaw);
+    await guardarCruda(422, detalle.join('; '), idRaw);
     return { status: 422, body: { error: 'Validación fallida', detalle } };
   }
   const c = parsed.data;
 
-  if (db.get('SELECT 1 FROM inspeccion WHERE id_externo=?', c.id_externo)) {
-    guardarCruda(409, 'id_externo repetido', c.id_externo);
+  if (await db.get('SELECT 1 FROM inspeccion WHERE id_externo=?', c.id_externo)) {
+    await guardarCruda(409, 'id_externo repetido', c.id_externo);
     return { status: 409, body: { error: 'La inspección ya existe', id_externo: c.id_externo } };
   }
 
-  const batch = db.get<{ id_batch: number; id_receta: number | null; estado: string }>(
+  const batch = await db.get<{ id_batch: number; id_receta: number | null; estado: string }>(
     'SELECT id_batch, id_receta, estado FROM batch WHERE codigo=?',
     c.batch,
   );
   if (!batch) {
-    guardarCruda(422, 'batch inexistente', c.id_externo);
+    await guardarCruda(422, 'batch inexistente', c.id_externo);
     return { status: 422, body: { error: 'Validación fallida', detalle: [`batch: el batch "${c.batch}" no existe`] } };
   }
   if (batch.estado === 'CANCELADO') {
-    guardarCruda(422, 'batch cancelado', c.id_externo);
+    await guardarCruda(422, 'batch cancelado', c.id_externo);
     return { status: 422, body: { error: 'Validación fallida', detalle: [`batch: el batch "${c.batch}" está cancelado`] } };
   }
 
@@ -87,7 +87,7 @@ export function registrarInspeccion(db: Db, fuente: { id: number; nombre: string
     resultado = 'SIN_RECETA';
     motivo = 'El batch no tiene receta asociada; no se puede evaluar contra tolerancias.';
   } else {
-    const tol = db.get<{ valor_min: number; valor_max: number }>(
+    const tol = await db.get<{ valor_min: number; valor_max: number }>(
       "SELECT valor_min, valor_max FROM parametro_receta WHERE id_receta=? AND nombre='TOLERANCIA_ANGULAR'",
       batch.id_receta,
     );
@@ -105,9 +105,9 @@ export function registrarInspeccion(db: Db, fuente: { id: number; nombre: string
   }
 
   const fecha = c.fecha_hora ? new Date(c.fecha_hora).toISOString() : nowIso();
-  const out = db.tx(() => {
-    const estado = db.get<{ id_estado: number }>('SELECT id_estado FROM estado_inspeccion WHERE nombre=?', ESTADO_POR_RESULTADO[resultado]);
-    const ins = db.run(
+  const out = await db.tx(async () => {
+    const estado = await db.get<{ id_estado: number }>('SELECT id_estado FROM estado_inspeccion WHERE nombre=?', ESTADO_POR_RESULTADO[resultado]);
+    const ins = await db.run(
       'INSERT INTO inspeccion (id_batch, id_usuario, id_estado, id_fuente, id_externo, fecha_inicio, fecha_fin, operador_origen, carpeta_origen) VALUES (?,?,?,?,?,?,?,?,?)',
       batch.id_batch,
       null,
@@ -119,10 +119,10 @@ export function registrarInspeccion(db: Db, fuente: { id: number; nombre: string
       c.operador ?? null,
       c.carpeta ?? null,
     );
-    db.run('INSERT INTO medicion (id_inspeccion, medicion_angular, unidad, fecha_hora) VALUES (?,?,?,?)', ins.id, c.medicion_angular, 'grados', fecha);
-    db.run('INSERT INTO resultado (id_inspeccion, resultado, motivo, fecha_hora) VALUES (?,?,?,?)', ins.id, resultado, motivo, fecha);
+    await db.run('INSERT INTO medicion (id_inspeccion, medicion_angular, unidad, fecha_hora) VALUES (?,?,?,?)', ins.id, c.medicion_angular, 'grados', fecha);
+    await db.run('INSERT INTO resultado (id_inspeccion, resultado, motivo, fecha_hora) VALUES (?,?,?,?)', ins.id, resultado, motivo, fecha);
     if (c.imagen) {
-      db.run(
+      await db.run(
         'INSERT INTO imagen (id_inspeccion, nombre, ruta, fecha_hora, numero_frame, fps) VALUES (?,?,?,?,?,?)',
         ins.id,
         c.imagen.ruta.split('/').pop() ?? c.imagen.ruta,
@@ -134,6 +134,6 @@ export function registrarInspeccion(db: Db, fuente: { id: number; nombre: string
     }
     return ins.id;
   });
-  guardarCruda(201, null, c.id_externo);
+  await guardarCruda(201, null, c.id_externo);
   return { status: 201, body: { id: out, id_externo: c.id_externo, resultado, motivo } };
 }

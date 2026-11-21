@@ -9,6 +9,8 @@ export interface Config {
   port: number;
   jwtSecret: string;
   dbPath: string;
+  /** URL de PostgreSQL (postgres://usuario:clave@host:5432/base). Si existe, se usa en vez de SQLite. */
+  databaseUrl: string;
   cookieSecure: boolean;
   seedDemo: boolean;
   tz: string;
@@ -35,6 +37,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     port: Number(process.env.PORT ?? 3000),
     jwtSecret,
     dbPath: process.env.DB_PATH ?? path.resolve(here, '../../data/aza.db'),
+    databaseUrl: process.env.DATABASE_URL ?? '',
     cookieSecure: (process.env.COOKIE_SECURE ?? 'false') === 'true',
     seedDemo: (process.env.SEED_DEMO ?? 'true') !== 'false',
     tz: process.env.TZ_REPORTES ?? 'America/Santiago',
