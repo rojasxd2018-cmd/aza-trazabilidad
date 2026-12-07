@@ -3,6 +3,7 @@ import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'reac
 import { ROLNAME, type Rol, type Usuario, login as apiLogin, logout as apiLogout, refrescar, setSessionLostHandler } from './api';
 import Cambio from './pages/CambioClave';
 import Dashboard from './pages/Dashboard';
+import Ajustes from './pages/Ajustes';
 import Historico from './pages/Historico';
 import Login from './pages/Login';
 import Lotes from './pages/Lotes';
@@ -31,7 +32,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
 const NAV: Record<Rol, [string, string][]> = {
   OPERADOR: [['/recientes', 'Resultados recientes']],
   SUPERVISOR: [['/dashboard', 'Dashboard'], ['/historico', 'Histórico'], ['/recetas', 'Recetas'], ['/lotes', 'Lotes y batches']],
-  ADMINISTRADOR: [['/dashboard', 'Dashboard'], ['/historico', 'Histórico'], ['/recetas', 'Recetas'], ['/lotes', 'Lotes y batches'], ['/usuarios', 'Usuarios y roles']],
+  ADMINISTRADOR: [['/dashboard', 'Dashboard'], ['/historico', 'Histórico'], ['/recetas', 'Recetas'], ['/lotes', 'Lotes y batches'], ['/usuarios', 'Usuarios y roles'], ['/ajustes', 'Parámetros de seguridad']],
 };
 export const inicioDe = (r: Rol) => (r === 'OPERADOR' ? '/recientes' : '/dashboard');
 
@@ -92,6 +93,7 @@ export default function App() {
           <Route path="/recetas" element={<Privada><Recetas /></Privada>} />
           <Route path="/lotes" element={<Privada><Lotes /></Privada>} />
           <Route path="/usuarios" element={<Privada><UsuariosPage /></Privada>} />
+          <Route path="/ajustes" element={<Privada><Ajustes /></Privada>} />
           <Route path="*" element={<Inicio />} />
         </Routes>
       </Layout>

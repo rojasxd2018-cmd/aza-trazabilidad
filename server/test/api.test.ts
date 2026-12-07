@@ -280,3 +280,81 @@ describe('integracion con la app de escritorio (operador y carpeta de origen)', 
     expect(cols).toContain('carpeta_origen');
   });
 });
+
+describe('parámetros de seguridad configurables (observación del docente, ES3)', () => {
+  const put = (body: unknown, rol = 'admin') => request(app).put('/api/ajustes').set(auth(rol)).send(body as object);
+  const restaurar = () => put({ max_intentos: 5, bloqueo_min: 15, min_clave: 10 });
+
+  it('solo el administrador lee y modifica los parámetros (verificado en la API, no en el menú)', async () => {
+    expect((await request(app).get('/api/ajustes')).status).toBe(401);
+    for (const rol of ['operador', 'supervisor']) {
+      expect((await request(app).get('/api/ajustes').set(auth(rol))).status, rol).toBe(403);
+      expect((await put({ max_intentos: 3 }, rol)).status, rol).toBe(403);
+    }
+    const r = await request(app).get('/api/ajustes').set(auth('admin'));
+    expect(r.status).toBe(200);
+    expect(r.body.valores).toEqual({ max_intentos: 5, bloqueo_min: 15, min_clave: 10 });
+  });
+
+  it.each([
+    ['intentos en 0', { max_intentos: 0 }],
+    ['intentos sobre el máximo', { max_intentos: 21 }],
+    ['bloqueo en 0 minutos', { bloqueo_min: 0 }],
+    ['bloqueo sobre 24 horas', { bloqueo_min: 1441 }],
+    ['largo de clave bajo el mínimo seguro', { min_clave: 7 }],
+    ['valor decimal', { max_intentos: 2.5 }],
+    ['valor como texto', { bloqueo_min: 'diez' }],
+    ['campo desconocido', { otra_cosa: 1 }],
+    ['cuerpo vacío', {}],
+  ])('422: %s', async (_n, body) => {
+    expect((await put(body)).status).toBe(422);
+  });
+
+  it('el bloqueo respeta los intentos y los minutos configurados, y la cuenta se desbloquea al vencer', async () => {
+    const cambio = await put({ max_intentos: 3, bloqueo_min: 1 });
+    expect(cambio.status).toBe(200);
+    expect(cambio.body.valores).toMatchObject({ max_intentos: 3, bloqueo_min: 1 });
+    expect(await db.get("SELECT 1 FROM auditoria WHERE accion='AJUSTES_MODIFICADOS'")).toBeTruthy();
+
+    await db.run("UPDATE usuario SET intentos_fallidos=0, bloqueado_hasta=NULL WHERE correo='supervisor@aza.demo'");
+    // Con 3 intentos configurados, el segundo fallo todavía no bloquea.
+    for (let i = 0; i < 2; i++) await login('supervisor@aza.demo', 'incorrecta');
+    expect((await login('supervisor@aza.demo')).status).toBe(200); // clave correcta: entra y reinicia el contador
+    // Tres fallos seguidos bloquean.
+    for (let i = 0; i < 3; i++) await login('supervisor@aza.demo', 'incorrecta');
+    const bloqueado = await login('supervisor@aza.demo');
+    expect(bloqueado.status).toBe(429);
+    expect(bloqueado.body.error).toMatch(/1 minuto\./);
+
+    // El bloqueo dura 1 minuto (no 15).
+    const fila = (await db.get<{ bloqueado_hasta: string }>("SELECT bloqueado_hasta FROM usuario WHERE correo='supervisor@aza.demo'"))!;
+    const restante = Date.parse(fila.bloqueado_hasta) - Date.now();
+    expect(restante).toBeGreaterThan(45_000);
+    expect(restante).toBeLessThanOrEqual(60_000);
+
+    // Desbloqueo efectivo: al vencer el plazo, la clave correcta vuelve a funcionar sin intervención manual.
+    await db.run("UPDATE usuario SET bloqueado_hasta=? WHERE correo='supervisor@aza.demo'", new Date(Date.now() - 1000).toISOString());
+    expect((await login('supervisor@aza.demo')).status).toBe(200);
+    expect(await db.get("SELECT 1 FROM auditoria WHERE accion='CUENTA_BLOQUEADA'")).toBeTruthy();
+    expect((await restaurar()).status).toBe(200);
+  });
+
+  it('el largo mínimo configurado se aplica al cambiar la clave y al crear usuarios', async () => {
+    expect((await put({ min_clave: 14 })).status).toBe(200);
+    const c = await request(app).post('/api/usuarios').set(auth('admin')).send({ nombre: 'Beto', apellido: 'Soto', correo: 'beto@aza.demo', rol: 'OPERADOR' });
+    expect(c.status).toBe(201);
+    const l = await login('beto@aza.demo', c.body.clave_temporal);
+    const tk = { Authorization: `Bearer ${l.body.accessToken}` };
+    const corta = 'Aa1' + 'x'.repeat(9); // 12 caracteres
+    const justa = 'Aa1' + 'x'.repeat(11); // 14 caracteres
+    const r1 = await request(app).post('/auth/cambiar-clave').set(tk).send({ clave_actual: c.body.clave_temporal, clave_nueva: corta });
+    expect(r1.status).toBe(422);
+    expect(r1.body.error).toMatch(/14/);
+    const r2 = await request(app).post('/auth/cambiar-clave').set(tk).send({ clave_actual: c.body.clave_temporal, clave_nueva: justa });
+    expect(r2.status).toBe(200);
+    // Clave temporal indicada por el administrador, también validada.
+    const tmpCorta = await request(app).post('/api/usuarios').set(auth('admin')).send({ nombre: 'Cami', apellido: 'Rey', correo: 'cami@aza.demo', rol: 'OPERADOR', clave_temporal: 'x'.repeat(12) });
+    expect(tmpCorta.status).toBe(422);
+    expect((await restaurar()).status).toBe(200);
+  });
+});

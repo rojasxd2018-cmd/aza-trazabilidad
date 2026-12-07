@@ -4,11 +4,9 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db.js';
+import { cargarAjustes } from '../ajustes.js';
 import {
   ACCESS_TTL_S,
-  BLOQUEO_MIN,
-  MAX_INTENTOS,
-  MIN_CLAVE,
   REFRESH_TTL_MS,
   audit,
   authenticate,
@@ -20,7 +18,7 @@ import {
 } from '../security.js';
 
 const loginSchema = z.object({ correo: z.string().trim().toLowerCase().email().max(120), clave: z.string().min(1).max(200) });
-const cambioSchema = z.object({ clave_actual: z.string().min(1).max(200), clave_nueva: z.string().min(MIN_CLAVE, `Mínimo ${MIN_CLAVE} caracteres`).max(200) });
+const cambioSchema = z.object({ clave_actual: z.string().min(1).max(200), clave_nueva: z.string().min(1, 'Ingrese la clave nueva').max(200) });
 
 const CRED_INVALIDAS = { error: 'Credenciales inválidas' };
 // Hash falso para igualar el tiempo de respuesta cuando el correo no existe.
@@ -77,16 +75,19 @@ export function authRouter(db: Db, cfg: Config) {
       await audit(db, { accion: 'LOGIN_FALLIDO', detalle: { motivo: 'correo desconocido' }, origen: req.ip });
       return res.status(401).json(CRED_INVALIDAS);
     }
+    const aj = await cargarAjustes(db);
     if (u.bloqueado_hasta && u.bloqueado_hasta > nowIso()) {
       await audit(db, { id_usuario: u.id_usuario, accion: 'LOGIN_BLOQUEADO', origen: req.ip });
-      return res.status(429).json({ error: `Cuenta bloqueada por intentos fallidos. Intente nuevamente en ${BLOQUEO_MIN} minutos.` });
+      // Minutos que faltan para el desbloqueo (siempre al menos 1).
+      const faltan = Math.max(1, Math.ceil((Date.parse(u.bloqueado_hasta) - Date.now()) / 60000));
+      return res.status(429).json({ error: `Cuenta bloqueada por intentos fallidos. Intente nuevamente en ${faltan} ${faltan === 1 ? 'minuto' : 'minutos'}.` });
     }
     const ok = u.activo && (await verificarClave(u.hash_clave, clave));
     if (!ok) {
       const intentos = u.intentos_fallidos + 1;
-      if (intentos >= MAX_INTENTOS) {
-        await db.run('UPDATE usuario SET intentos_fallidos=0, bloqueado_hasta=? WHERE id_usuario=?', new Date(Date.now() + BLOQUEO_MIN * 60000).toISOString(), u.id_usuario);
-        await audit(db, { id_usuario: u.id_usuario, accion: 'CUENTA_BLOQUEADA', detalle: { minutos: BLOQUEO_MIN }, origen: req.ip });
+      if (intentos >= aj.max_intentos) {
+        await db.run('UPDATE usuario SET intentos_fallidos=0, bloqueado_hasta=? WHERE id_usuario=?', new Date(Date.now() + aj.bloqueo_min * 60000).toISOString(), u.id_usuario);
+        await audit(db, { id_usuario: u.id_usuario, accion: 'CUENTA_BLOQUEADA', detalle: { minutos: aj.bloqueo_min, intentos: aj.max_intentos }, origen: req.ip });
       } else {
         await db.run('UPDATE usuario SET intentos_fallidos=? WHERE id_usuario=?', intentos, u.id_usuario);
       }
@@ -144,6 +145,10 @@ export function authRouter(db: Db, cfg: Config) {
     const u = await db.get<any>('SELECT * FROM usuario WHERE id_usuario=?', req.user!.id);
     if (!(await verificarClave(u.hash_clave, p.data.clave_actual))) {
       return res.status(422).json({ error: 'La clave actual no es correcta' });
+    }
+    const { min_clave } = await cargarAjustes(db);
+    if (p.data.clave_nueva.length < min_clave) {
+      return res.status(422).json({ error: `Mínimo ${min_clave} caracteres` });
     }
     if (p.data.clave_nueva === p.data.clave_actual) {
       return res.status(422).json({ error: 'La clave nueva debe ser distinta de la actual' });

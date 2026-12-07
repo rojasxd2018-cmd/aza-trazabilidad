@@ -2,7 +2,8 @@ import { asyncRouter } from '../asyncRouter.js';
 import { z } from 'zod';
 import type { Config } from '../config.js';
 import type { Db } from '../db.js';
-import { MIN_CLAVE, audit, claveTemporal, hashClave, nowIso, nuevaApiKey, requireRole, sha256 } from '../security.js';
+import { AJUSTES_LIMITES, AJUSTES_PREDETERMINADOS, cargarAjustes, guardarAjustes } from '../ajustes.js';
+import { audit, claveTemporal, hashClave, nowIso, nuevaApiKey, requireRole, sha256 } from '../security.js';
 
 const ROLES = ['OPERADOR', 'SUPERVISOR', 'ADMINISTRADOR'] as const;
 
@@ -13,9 +14,23 @@ const usuarioSchema = z.object({
   rut: z.string().trim().refine(rutOk, 'RUT con formato inválido (ej. 12.345.678-5)').optional().or(z.literal('').transform(() => undefined)),
   correo: z.string().trim().toLowerCase().email().max(120),
   rol: z.enum(ROLES),
-  clave_temporal: z.string().min(MIN_CLAVE, `La clave debe tener al menos ${MIN_CLAVE} caracteres`).max(200).optional(),
+  clave_temporal: z.string().min(1).max(200).optional(),
 });
 const patchSchema = z.object({ rol: z.enum(ROLES).optional(), activo: z.boolean().optional() }).refine((p) => p.rol !== undefined || p.activo !== undefined, { message: 'Nada que cambiar' });
+const rango = (k: keyof typeof AJUSTES_LIMITES, nombre: string) =>
+  z.number({ invalid_type_error: `${nombre} debe ser un número` })
+    .int(`${nombre} debe ser un número entero`)
+    .min(AJUSTES_LIMITES[k][0], `${nombre}: mínimo ${AJUSTES_LIMITES[k][0]}`)
+    .max(AJUSTES_LIMITES[k][1], `${nombre}: máximo ${AJUSTES_LIMITES[k][1]}`)
+    .optional();
+const ajustesSchema = z
+  .object({
+    max_intentos: rango('max_intentos', 'Intentos fallidos'),
+    bloqueo_min: rango('bloqueo_min', 'Minutos de bloqueo'),
+    min_clave: rango('min_clave', 'Largo mínimo de clave'),
+  })
+  .strict()
+  .refine((p) => Object.values(p).some((v) => v !== undefined), { message: 'Nada que cambiar' });
 const fuenteSchema = z.object({ nombre: z.string().trim().min(1).max(60) });
 
 const esUnico = (e: unknown) => /UNIQUE constraint failed/i.test(String((e as Error)?.message));
@@ -38,6 +53,10 @@ export function adminRouter(db: Db, _cfg: Config) {
     const p = usuarioSchema.safeParse(req.body);
     if (!p.success) return res.status(422).json({ error: p.error.issues.map((i) => i.message).join('; ') });
     const d = p.data;
+    const { min_clave } = await cargarAjustes(db);
+    if (d.clave_temporal && d.clave_temporal.length < min_clave) {
+      return res.status(422).json({ error: `La clave debe tener al menos ${min_clave} caracteres` });
+    }
     const temporal = d.clave_temporal ?? claveTemporal();
     const rol = (await db.get<{ id_rol: number }>('SELECT id_rol FROM rol WHERE nombre=?', d.rol))!;
     try {
@@ -85,6 +104,29 @@ export function adminRouter(db: Db, _cfg: Config) {
     await db.run('UPDATE refresh_token SET revocado=1 WHERE id_usuario=?', id);
     await audit(db, { id_usuario: req.user!.id, accion: 'CLAVE_RESTABLECIDA', tabla: 'usuario', id_registro: id, origen: req.ip });
     res.json({ clave_temporal: temporal });
+  });
+
+  /* ---------------- Parámetros de seguridad (editables sin tocar el código) ---------------- */
+  const respuestaAjustes = async () => {
+    const ultimo = await db.get<{ actualizado: string; usuario: string | null }>(
+      `SELECT c.actualizado, u.nombre || ' ' || u.apellido AS usuario
+       FROM configuracion c LEFT JOIN usuario u ON u.id_usuario=c.id_usuario
+       ORDER BY c.actualizado DESC LIMIT 1`,
+    );
+    return { valores: await cargarAjustes(db), predeterminados: AJUSTES_PREDETERMINADOS, limites: AJUSTES_LIMITES, modificado: ultimo ?? null };
+  };
+
+  r.get('/ajustes', admin, async (_req, res) => {
+    res.json(await respuestaAjustes());
+  });
+
+  r.put('/ajustes', admin, async (req, res) => {
+    const p = ajustesSchema.safeParse(req.body);
+    if (!p.success) return res.status(422).json({ error: p.error.issues.map((i) => i.message).join('; ') });
+    const antes = await cargarAjustes(db);
+    await guardarAjustes(db, p.data, req.user!.id);
+    await audit(db, { id_usuario: req.user!.id, accion: 'AJUSTES_MODIFICADOS', tabla: 'configuracion', detalle: { de: antes, a: p.data }, origen: req.ip });
+    res.json(await respuestaAjustes());
   });
 
   /* ---------------- Fuentes de captura (clave de API propia) ---------------- */

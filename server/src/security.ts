@@ -25,9 +25,8 @@ declare global {
   }
 }
 
-export const MIN_CLAVE = 10;
-export const MAX_INTENTOS = 5;
-export const BLOQUEO_MIN = 15;
+// Intentos fallidos, minutos de bloqueo y largo mínimo de clave ya no son constantes:
+// se leen de la tabla `configuracion` (ver ajustes.ts) y el administrador los edita.
 export const ACCESS_TTL_S = 15 * 60;
 export const REFRESH_TTL_MS = 7 * 24 * 3600 * 1000;
 

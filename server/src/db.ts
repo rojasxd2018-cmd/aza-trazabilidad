@@ -348,6 +348,12 @@ CREATE TABLE IF NOT EXISTS refresh_token (
   expira TEXT NOT NULL,
   revocado INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS configuracion (
+  clave TEXT PRIMARY KEY,
+  valor TEXT NOT NULL,
+  actualizado TEXT NOT NULL,
+  id_usuario INTEGER REFERENCES usuario(id_usuario)
+);
 CREATE INDEX IF NOT EXISTS ix_inspeccion_fecha ON inspeccion(fecha_inicio);
 CREATE INDEX IF NOT EXISTS ix_inspeccion_batch ON inspeccion(id_batch);
 CREATE INDEX IF NOT EXISTS ix_inspeccion_estado ON inspeccion(id_estado);

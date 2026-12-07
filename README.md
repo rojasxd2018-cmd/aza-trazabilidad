@@ -137,3 +137,12 @@ server/src/   app.ts · config.ts · db.ts (esquema) · security.ts (JWT, roles,
 server/test/  api.test.ts            server/scripts/simulador.ts
 web/src/      App.tsx (sesión, rutas, menú por rol) · api.ts · ui.tsx · pages/*
 ```
+
+## Parámetros de seguridad configurables
+
+El número de intentos fallidos de ingreso, los minutos de bloqueo de la cuenta y el largo mínimo de las claves
+**no están fijos en el código**: el administrador los modifica en la pantalla *Parámetros de seguridad*
+(`/ajustes`) o con la API `GET/PUT /api/ajustes` (solo rol ADMINISTRADOR). Se guardan en la tabla `configuracion`
+y cada cambio queda en la auditoría (`AJUSTES_MODIFICADOS`). Valores predeterminados: 5 intentos, 15 minutos y
+10 caracteres. Rangos permitidos: 1–20 intentos, 1–1440 minutos y 8–64 caracteres. La tabla se crea sola al iniciar
+la aplicación, por lo que no requiere migración en RDS.
