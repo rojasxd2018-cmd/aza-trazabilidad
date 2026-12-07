@@ -310,6 +310,17 @@ describe('parámetros de seguridad configurables (observación del docente, ES3)
     expect((await put(body)).status).toBe(422);
   });
 
+  it('la pantalla de ingreso consulta la política vigente sin sesión y refleja los cambios', async () => {
+    const antes = await request(app).get('/auth/politica'); // pública: se usa antes de iniciar sesión
+    expect(antes.status).toBe(200);
+    expect(antes.body).toEqual({ max_intentos: 5, bloqueo_min: 15 });
+    expect((await put({ max_intentos: 4, bloqueo_min: 7 })).status).toBe(200);
+    const despues = await request(app).get('/auth/politica');
+    expect(despues.body).toEqual({ max_intentos: 4, bloqueo_min: 7 });
+    expect(Object.keys(despues.body)).not.toContain('min_clave');
+    expect((await restaurar()).status).toBe(200);
+  });
+
   it('el bloqueo respeta los intentos y los minutos configurados, y la cuenta se desbloquea al vencer', async () => {
     const cambio = await put({ max_intentos: 3, bloqueo_min: 1 });
     expect(cambio.status).toBe(200);

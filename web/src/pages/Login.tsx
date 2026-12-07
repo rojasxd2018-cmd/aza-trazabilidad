@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, inicioDe } from '../App';
 import { Msg, useAccion } from '../ui';
@@ -9,6 +9,8 @@ const CUENTAS = [
   ['Administrador', 'admin@aza.demo', 'Recetas, lotes, batches, usuarios y auditoría'],
 ] as const;
 
+interface Politica { max_intentos: number; bloqueo_min: number }
+
 export default function Login() {
   const { user, login } = useAuth();
   const nav = useNavigate();
@@ -16,6 +18,14 @@ export default function Login() {
   const [correo, setCorreo] = useState('');
   const [clave, setClave] = useState('');
   const { err, busy, run } = useAccion();
+  // Valores vigentes de bloqueo (los edita el administrador en «Parámetros de seguridad»).
+  const [pol, setPol] = useState<Politica | null>(null);
+  useEffect(() => {
+    fetch('/auth/politica')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((p) => setPol(p))
+      .catch(() => setPol(null));
+  }, []);
   if (user) return <Navigate to={inicioDe(user.rol)} replace />;
 
   const enviar = (e: FormEvent) => {
@@ -38,7 +48,11 @@ export default function Login() {
         </label>
         <Msg err={err} />
         <button className="btn primary" disabled={busy}>{busy ? 'Ingresando…' : 'Ingresar'}</button>
-        <p className="hint">Tras 5 intentos fallidos la cuenta se bloquea 15 minutos.</p>
+        <p className="hint">
+          {pol
+            ? `Tras ${pol.max_intentos} ${pol.max_intentos === 1 ? 'intento fallido' : 'intentos fallidos'} la cuenta se bloquea ${pol.bloqueo_min} ${pol.bloqueo_min === 1 ? 'minuto' : 'minutos'}.`
+            : 'Tras varios intentos fallidos la cuenta se bloquea temporalmente.'}
+        </p>
       </form>
       {import.meta.env.DEV && (
         <section className="panel">

@@ -61,6 +61,13 @@ export function authRouter(db: Db, cfg: Config) {
     debe_cambiar_clave: !!u.debe_cambiar_clave,
   });
 
+  // Política de bloqueo vigente, pública para que la pantalla de ingreso muestre los valores reales
+  // (los que fija el administrador). No expone nada sensible: solo cuántos intentos y cuánto dura el bloqueo.
+  r.get('/politica', limiter, async (_req, res) => {
+    const { max_intentos, bloqueo_min } = await cargarAjustes(db);
+    res.json({ max_intentos, bloqueo_min });
+  });
+
   r.post('/login', limiter, async (req, res) => {
     const p = loginSchema.safeParse(req.body);
     if (!p.success) return res.status(401).json(CRED_INVALIDAS);

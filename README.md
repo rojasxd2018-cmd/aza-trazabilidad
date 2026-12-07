@@ -101,7 +101,7 @@ npm run simular -- --invalido                # casos que deben dar 201, 409 y 42
 | Crear/modificar recetas, lotes, batches, usuarios; ver auditoría | — | — | sí | — |
 | Enviar inspección (API) | — | — | — | sí |
 
-Medidas de seguridad implementadas: denegar por defecto (`requireRole`), 401/403 auditados, Argon2id, bloqueo 15 min tras 5 intentos con mensaje único,
+Medidas de seguridad implementadas: denegar por defecto (`requireRole`), 401/403 auditados, Argon2id, bloqueo temporal tras intentos fallidos (5 intentos y 15 min por defecto, configurables) con mensaje único,
 tokens de renovación rotativos con detección de reutilización, clave temporal obligatoria de cambiar, claves de API guardadas solo como hash,
 consultas con parámetros (sin SQL concatenado), límite de tamaño y de tasa, cabeceras de seguridad (Helmet).
 
