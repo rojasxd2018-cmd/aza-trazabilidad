@@ -369,3 +369,39 @@ describe('parámetros de seguridad configurables (observación del docente, ES3)
     expect((await restaurar()).status).toBe(200);
   });
 });
+
+describe('clasificación en los límites de la tolerancia (receta R-55: 8°–16°)', () => {
+  const post = (body: unknown) => request(app).post('/api/v1/inspecciones').set('X-API-Key', DEMO_API_KEY).send(body as object);
+
+  it.each([
+    ['exactamente el mínimo', 8, 'APROBADO'],
+    ['exactamente el máximo', 16, 'APROBADO'],
+    ['apenas bajo el mínimo', 7.999, 'RECHAZADO'],
+    ['apenas sobre el máximo', 16.001, 'RECHAZADO'],
+    ['en el centro', 12, 'APROBADO'],
+    ['cero grados', 0, 'RECHAZADO'],
+  ])('%s (%s°) → %s', async (_n, ang, esperado) => {
+    const r = await post({ id_externo: `LIM-${String(ang)}`, batch: 'B-0411', medicion_angular: ang });
+    expect(r.status).toBe(201);
+    expect(r.body.resultado).toBe(esperado);
+  });
+
+  it('el sistema calcula el resultado: una fuente no puede aprobar una medición fuera de tolerancia', async () => {
+    const r = await post({ id_externo: 'LIM-INF-1', batch: 'B-0411', medicion_angular: 30, resultado_informado: 'APROBADO' });
+    expect(r.status).toBe(201);
+    expect(r.body.resultado).toBe('RECHAZADO');
+    expect(r.body.discrepancia).toBe(true);
+    expect(r.body.motivo).toMatch(/prevalece el cálculo del sistema/);
+    const bd = await db.get<{ resultado: string }>("SELECT res.resultado FROM resultado res JOIN inspeccion i ON i.id_inspeccion=res.id_inspeccion WHERE i.id_externo='LIM-INF-1'");
+    expect(bd!.resultado).toBe('RECHAZADO');
+  });
+
+  it('tampoco rechaza una medición correcta aunque la fuente lo informe; si coincide no hay discrepancia', async () => {
+    const a = await post({ id_externo: 'LIM-INF-2', batch: 'B-0411', medicion_angular: 12, resultado_informado: 'RECHAZADO' });
+    expect(a.body.resultado).toBe('APROBADO');
+    expect(a.body.discrepancia).toBe(true);
+    const b = await post({ id_externo: 'LIM-INF-3', batch: 'B-0411', medicion_angular: 12, resultado_informado: 'APROBADO' });
+    expect(b.body.resultado).toBe('APROBADO');
+    expect(b.body.discrepancia).toBeUndefined();
+  });
+});

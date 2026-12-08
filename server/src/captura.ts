@@ -83,6 +83,7 @@ export async function registrarInspeccion(db: Db, fuente: { id: number; nombre: 
   // Resultado: sin receta no se puede evaluar; con receta se contrasta con la tolerancia.
   let resultado: 'APROBADO' | 'RECHAZADO' | 'SIN_RECETA';
   let motivo: string;
+  let discrepancia = false;
   if (batch.id_receta == null) {
     resultado = 'SIN_RECETA';
     motivo = 'El batch no tiene receta asociada; no se puede evaluar contra tolerancias.';
@@ -92,12 +93,15 @@ export async function registrarInspeccion(db: Db, fuente: { id: number; nombre: 
       batch.id_receta,
     );
     if (tol) {
+      // El sistema es la fuente de verdad: el resultado siempre se calcula con la tolerancia de la receta
+      // (limites incluidos). Si la fuente informa otro resultado, no se acepta y queda constancia en el motivo.
       const calculado = c.medicion_angular >= tol.valor_min && c.medicion_angular <= tol.valor_max ? 'APROBADO' : 'RECHAZADO';
-      resultado = c.resultado_informado ?? calculado;
-      motivo =
-        resultado === calculado
-          ? `Medición ${c.medicion_angular}° ${calculado === 'APROBADO' ? 'dentro' : 'fuera'} de la tolerancia ${tol.valor_min}°–${tol.valor_max}°.`
-          : `Resultado informado por la fuente (${resultado}); la tolerancia ${tol.valor_min}°–${tol.valor_max}° indicaría ${calculado}.`;
+      resultado = calculado;
+      motivo = `Medición ${c.medicion_angular}° ${calculado === 'APROBADO' ? 'dentro' : 'fuera'} de la tolerancia ${tol.valor_min}°–${tol.valor_max}°.`;
+      if (c.resultado_informado && c.resultado_informado !== calculado) {
+        discrepancia = true;
+        motivo += ` La fuente informó ${c.resultado_informado}; prevalece el cálculo del sistema.`;
+      }
     } else {
       resultado = c.resultado_informado ?? 'APROBADO';
       motivo = 'La receta no define tolerancia angular; se registra el resultado informado.';
@@ -135,5 +139,5 @@ export async function registrarInspeccion(db: Db, fuente: { id: number; nombre: 
     return ins.id;
   });
   await guardarCruda(201, null, c.id_externo);
-  return { status: 201, body: { id: out, id_externo: c.id_externo, resultado, motivo } };
+  return { status: 201, body: { id: out, id_externo: c.id_externo, resultado, motivo, ...(discrepancia ? { discrepancia: true } : {}) } };
 }

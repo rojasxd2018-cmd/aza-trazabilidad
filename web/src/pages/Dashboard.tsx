@@ -11,7 +11,7 @@ interface Dash {
 /** CU-05: indicadores para supervisor y administrador. */
 export default function Dashboard() {
   const [periodo, setPeriodo] = useState('7d');
-  const { data, error, loading } = useApi<Dash>(`/api/dashboard?periodo=${periodo}`);
+  const { data, error, loading } = useApi<Dash>(`/api/dashboard?periodo=${periodo}`, 5000); // se actualiza solo cada 5 s (demo en vivo)
   return (
     <>
       <Head title="Dashboard de indicadores" tags="CU-05 · H-U 08 · R/F 17, 18" />
