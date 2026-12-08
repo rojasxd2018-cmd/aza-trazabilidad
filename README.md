@@ -146,3 +146,15 @@ El número de intentos fallidos de ingreso, los minutos de bloqueo de la cuenta 
 y cada cambio queda en la auditoría (`AJUSTES_MODIFICADOS`). Valores predeterminados: 5 intentos, 15 minutos y
 10 caracteres. Rangos permitidos: 1–20 intentos, 1–1440 minutos y 8–64 caracteres. La tabla se crea sola al iniciar
 la aplicación, por lo que no requiere migración en RDS.
+
+## Operación: asignación de operadores, ranking, alertas e informes (ES4)
+
+- **Asignación de operadores:** el supervisor o el administrador asigna un operador a cada batch en «Lotes y batches»
+  (`PUT /api/batches/:id/operador`). Cada inspección queda atribuida al operador asignado al momento de capturarla y la
+  reasignación no reescribe el historial (tabla `asignacion_batch`). El operador ve sus trabajos en «Mis trabajos».
+- **Ranking de operadores:** tasa de aprobación por operador (aprobadas sobre evaluadas) por período, en «Ranking de operadores».
+- **Alertas:** rechazos seguidos en un batch, tasa de rechazo alta, batches sin receta o sin operador y cuentas bloqueadas.
+  Se calculan sobre los datos vigentes y sus umbrales (rechazos seguidos, % de rechazo y ventana en horas) los edita el
+  administrador en «Parámetros de seguridad».
+- **Informes:** PDF y CSV del detalle de inspecciones (respeta los filtros del histórico) y del ranking, e informe de gestión en
+  PDF desde el dashboard (`/api/informes/inspecciones|ranking|gestion`). Cada exportación queda en la auditoría (`INFORME_EXPORTADO`).
