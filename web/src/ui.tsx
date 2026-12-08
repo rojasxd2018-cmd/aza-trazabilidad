@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ApiError, api } from './api';
+import { ApiError, api, descargar } from './api';
 
 export function Pill({ estado }: { estado: string }) {
   const txt = estado === 'SIN_RECETA' ? 'SIN RECETA' : estado;
@@ -98,4 +98,28 @@ export function useAccion() {
     finally { setBusy(false); }
   };
   return { ok, err, busy, run, clear: () => { setOk(null); setErr(null); } };
+}
+
+/** Botones «Exportar PDF» y «Exportar CSV» (formatos = los que el informe soporte). */
+export function Exportar({ path, base, formatos = ['pdf', 'csv'] }: { path: string; base: string; formatos?: ('pdf' | 'csv')[] }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const bajar = async (f: 'pdf' | 'csv') => {
+    setBusy(f); setErr(null);
+    try {
+      const sep = path.includes('?') ? '&' : '?';
+      await descargar(`${path}${sep}formato=${f}`, `${base}.${f}`);
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(null); }
+  };
+  return (
+    <span className="row" style={{ gap: 6 }}>
+      {formatos.map((f) => (
+        <button key={f} type="button" className="btn small" disabled={busy !== null} onClick={() => bajar(f)}>
+          {busy === f ? 'Generando…' : `Exportar ${f.toUpperCase()}`}
+        </button>
+      ))}
+      {err && <span className="hint" role="alert" style={{ color: 'var(--bad)' }}>{err}</span>}
+    </span>
+  );
 }

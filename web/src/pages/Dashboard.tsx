@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Estado, Head, useApi } from '../ui';
+import { Link } from 'react-router-dom';
+import { Estado, Exportar, Head, useApi } from '../ui';
 
 interface Dash {
   total: number; aprobadas: number; rechazadas: number; sin_receta: number; pct_rechazo: number;
@@ -11,6 +12,7 @@ interface Dash {
 /** CU-05: indicadores para supervisor y administrador. */
 export default function Dashboard() {
   const [periodo, setPeriodo] = useState('7d');
+  const al = useApi<{ total: number; altas: number }>('/api/alertas', 10_000);
   const { data, error, loading } = useApi<Dash>(`/api/dashboard?periodo=${periodo}`, 5000); // se actualiza solo cada 5 s (demo en vivo)
   return (
     <>
@@ -21,7 +23,14 @@ export default function Dashboard() {
             <option value="24h">Últimas 24 horas</option><option value="7d">Últimos 7 días</option><option value="30d">Últimos 30 días</option>
           </select>
         </label>
+        <span className="sp" />
+        <Exportar path={`/api/informes/gestion?periodo=${periodo}`} base="informe_gestion" formatos={['pdf']} />
       </div>
+      {al.data && al.data.total > 0 && (
+        <Link to="/alertas" className={`alert ${al.data.altas ? 'err' : 'warn'}`} style={{ textDecoration: 'none', display: 'block' }}>
+          {al.data.total} {al.data.total === 1 ? 'alerta vigente' : 'alertas vigentes'}{al.data.altas ? ` (${al.data.altas} de severidad alta)` : ''}. Ver detalle →
+        </Link>
+      )}
       <Estado error={error} loading={loading} data={data}>
         {data && (
           <>

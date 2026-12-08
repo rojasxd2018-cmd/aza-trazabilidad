@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { Db } from '../src/db.js';
+import { celdaCsv, crearCsv, crearPdf } from '../src/pdf.js';
 import { DEMO_API_KEY, DEMO_CLAVE, seedBase, seedDemo } from '../src/seed.js';
 
 let app: ReturnType<typeof buildApp>;
@@ -293,7 +294,7 @@ describe('parámetros de seguridad configurables (observación del docente, ES3)
     }
     const r = await request(app).get('/api/ajustes').set(auth('admin'));
     expect(r.status).toBe(200);
-    expect(r.body.valores).toEqual({ max_intentos: 5, bloqueo_min: 15, min_clave: 10 });
+    expect(r.body.valores).toEqual({ max_intentos: 5, bloqueo_min: 15, min_clave: 10, alerta_rechazos_seguidos: 3, alerta_tasa_pct: 30, alerta_ventana_h: 24 });
   });
 
   it.each([
@@ -403,5 +404,191 @@ describe('clasificación en los límites de la tolerancia (receta R-55: 8°–16
     const b = await post({ id_externo: 'LIM-INF-3', batch: 'B-0411', medicion_angular: 12, resultado_informado: 'APROBADO' });
     expect(b.body.resultado).toBe('APROBADO');
     expect(b.body.discrepancia).toBeUndefined();
+  });
+});
+
+describe('operación (ES4): asignación de operadores, ranking, alertas e informes', () => {
+  const post = (body: unknown) => request(app).post('/api/v1/inspecciones').set('X-API-Key', DEMO_API_KEY).send(body as object);
+  const put = (url: string, body: unknown, rol = 'supervisor') => request(app).put(url).set(auth(rol)).send(body as object);
+  const binario = (res: any, cb: any) => {
+    const partes: Buffer[] = [];
+    res.on('data', (c: Buffer) => partes.push(c));
+    res.on('end', () => cb(null, Buffer.concat(partes)));
+  };
+  let opId = 0;
+  let supId = 0;
+  let b1 = 0; // batch con receta R-55 (8°–16°)
+  let b2 = 0; // batch sin receta
+
+  beforeAll(async () => {
+    opId = (await db.get<{ id_usuario: number }>("SELECT id_usuario FROM usuario WHERE correo='operador@aza.demo'"))!.id_usuario;
+    supId = (await db.get<{ id_usuario: number }>("SELECT id_usuario FROM usuario WHERE correo='supervisor@aza.demo'"))!.id_usuario;
+    const lote = (await request(app).get('/api/lotes').set(auth('admin'))).body[0].id_lote;
+    const r55 = (await request(app).get('/api/recetas').set(auth('admin'))).body.find((r: any) => r.codigo === 'R-55').id_receta;
+    b1 = (await request(app).post('/api/batches').set(auth('admin')).send({ codigo: 'ASG-1', id_lote: lote, id_receta: r55, cantidad_palanquillas: 10 })).body.id_batch;
+    b2 = (await request(app).post('/api/batches').set(auth('admin')).send({ codigo: 'ASG-2', id_lote: lote, id_receta: null, cantidad_palanquillas: 10 })).body.id_batch;
+    expect(b1).toBeGreaterThan(0);
+    expect(b2).toBeGreaterThan(0);
+  });
+
+  it('permisos verificados en la API: el operador no gestiona; sin sesión es 401', async () => {
+    for (const ruta of ['/api/operadores', '/api/ranking-operadores', '/api/alertas', '/api/informes/inspecciones?formato=csv', '/api/informes/ranking?formato=csv', '/api/informes/gestion']) {
+      expect((await request(app).get(ruta)).status, `${ruta} sin sesión`).toBe(401);
+      expect((await request(app).get(ruta).set(auth('operador'))).status, `${ruta} operador`).toBe(403);
+    }
+    expect((await put(`/api/batches/${b1}/operador`, { id_operador: opId }, 'operador')).status).toBe(403);
+    expect((await request(app).get('/api/mis-trabajos').set(auth('supervisor'))).status).toBe(403);
+    expect((await request(app).get('/api/mis-trabajos').set(auth('admin'))).status).toBe(403);
+  });
+
+  it('el supervisor y el administrador asignan operadores; se rechazan datos inválidos', async () => {
+    const lista = await request(app).get('/api/operadores').set(auth('supervisor'));
+    expect(lista.status).toBe(200);
+    expect(lista.body.map((o: any) => o.id)).toContain(opId);
+    expect(lista.body.map((o: any) => o.nombre)).not.toContain('Operador de reemplazo'); // inactivo
+
+    expect((await put('/api/batches/999999/operador', { id_operador: opId })).status).toBe(404);
+    expect((await put(`/api/batches/${b1}/operador`, {})).status).toBe(422);
+    expect((await put(`/api/batches/${b1}/operador`, { id_operador: supId })).status).toBe(422); // no es operador
+    expect((await put(`/api/batches/${b1}/operador`, { id_operador: 999999 })).status).toBe(422);
+
+    expect((await put(`/api/batches/${b1}/operador`, { id_operador: opId })).status).toBe(200);
+    const igual = await put(`/api/batches/${b1}/operador`, { id_operador: opId });
+    expect(igual.body.sin_cambios).toBe(true);
+    const batches = await request(app).get('/api/batches').set(auth('supervisor'));
+    const x = batches.body.find((b: any) => b.codigo === 'ASG-1');
+    expect(x.id_operador).toBe(opId);
+    expect(x.operador).toBe('Operador de turno');
+    expect(await db.get("SELECT 1 FROM auditoria WHERE accion='BATCH_ASIGNADO'")).toBeTruthy();
+    expect((await put(`/api/batches/${b2}/operador`, { id_operador: opId }, 'admin')).status).toBe(200); // el admin también
+    expect((await put(`/api/batches/${b2}/operador`, { id_operador: null }, 'admin')).status).toBe(200);
+  });
+
+  it('cada inspección queda atribuida al operador asignado al capturarla, y reasignar no reescribe el historial', async () => {
+    expect((await post({ id_externo: 'ASG-OK-1', batch: 'ASG-1', medicion_angular: 12 })).body.resultado).toBe('APROBADO');
+    expect((await post({ id_externo: 'ASG-OK-2', batch: 'ASG-1', medicion_angular: 10 })).body.resultado).toBe('APROBADO');
+    expect((await post({ id_externo: 'ASG-RE-1', batch: 'ASG-1', medicion_angular: 30 })).body.resultado).toBe('RECHAZADO');
+    const usr = async (id: string) => (await db.get<{ id_usuario: number | null }>('SELECT id_usuario FROM inspeccion WHERE id_externo=?', id))!.id_usuario;
+    expect(await usr('ASG-OK-1')).toBe(opId);
+    expect(await usr('ASG-RE-1')).toBe(opId);
+
+    // Sin operador asignado la inspección queda sin atribuir; las anteriores conservan su operador.
+    expect((await put(`/api/batches/${b1}/operador`, { id_operador: null })).status).toBe(200);
+    await post({ id_externo: 'ASG-SIN-1', batch: 'ASG-1', medicion_angular: 12 });
+    expect(await usr('ASG-SIN-1')).toBeNull();
+    expect(await usr('ASG-OK-1')).toBe(opId);
+    expect(await db.get("SELECT 1 FROM auditoria WHERE accion='BATCH_DESASIGNADO'")).toBeTruthy();
+    expect((await put(`/api/batches/${b1}/operador`, { id_operador: opId })).status).toBe(200);
+    const vigentes = await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM asignacion_batch WHERE id_batch=? AND vigente=1', b1);
+    expect(Number(vigentes!.n)).toBe(1);
+  });
+
+  it('el operador ve sus trabajos con la tolerancia y sus conteos', async () => {
+    const r = await request(app).get('/api/mis-trabajos').set(auth('operador'));
+    expect(r.status).toBe(200);
+    const t = r.body.items.find((i: any) => i.batch === 'ASG-1');
+    expect(t).toMatchObject({ receta: 'R-55', tol_min: 8, tol_max: 16, inspecciones: 4, aprobadas: 3, rechazadas: 1 });
+    expect(r.body.items.map((i: any) => i.batch)).not.toContain('ASG-2'); // ya no está asignado
+  });
+
+  it('el ranking calcula la tasa de aprobación por operador sobre inspecciones evaluadas', async () => {
+    expect((await request(app).get('/api/ranking-operadores?periodo=siempre').set(auth('supervisor'))).status).toBe(422);
+    const r = await request(app).get('/api/ranking-operadores?periodo=24h').set(auth('supervisor'));
+    expect(r.status).toBe(200);
+    const op = r.body.items.find((x: any) => x.id_operador === opId);
+    expect(op).toMatchObject({ operador: 'Operador de turno', inspecciones: 4, aprobadas: 3, rechazadas: 1, batches_asignados: 1, posicion: 1 });
+    // 4 = las 3 capturadas con el operador asignado + 1 capturada sin operador, que se atribuye al operador vigente del batch.
+    expect(op.tasa_aprobacion).toBe(75);
+    const sin = r.body.items.find((x: any) => x.id_operador === null);
+    expect(sin.operador).toBe('Sin operador asignado');
+    expect(sin.inspecciones).toBeGreaterThan(0);
+    expect(r.body.items[r.body.items.length - 1].id_operador).toBeNull(); // «sin operador» va al final
+    const todo = await request(app).get('/api/ranking-operadores?periodo=todo').set(auth('admin'));
+    expect(todo.status).toBe(200);
+  });
+
+  it('las alertas detectan rechazos seguidos, tasa alta, batch sin receta y sin operador; los umbrales son editables', async () => {
+    await post({ id_externo: 'ASG-RE-2', batch: 'ASG-1', medicion_angular: 40 });
+    await post({ id_externo: 'ASG-RE-3', batch: 'ASG-1', medicion_angular: 41 });
+    await post({ id_externo: 'ASG-RE-4', batch: 'ASG-1', medicion_angular: 42 });
+    await post({ id_externo: 'ASG-SR-1', batch: 'ASG-2', medicion_angular: 12 });
+    const r = await request(app).get('/api/alertas').set(auth('supervisor'));
+    expect(r.status).toBe(200);
+    const de = (tipo: string, batch: string) => r.body.alertas.find((a: any) => a.tipo === tipo && a.batch === batch);
+    expect(de('RECHAZOS_SEGUIDOS', 'ASG-1')).toMatchObject({ severidad: 'ALTA' });
+    expect(de('RECHAZOS_SEGUIDOS', 'ASG-1').titulo).toMatch(/^3 rechazos seguidos/);
+    expect(de('TASA_RECHAZO_ALTA', 'ASG-1')).toBeTruthy();
+    expect(de('BATCH_SIN_RECETA', 'ASG-2')).toMatchObject({ severidad: 'MEDIA' });
+    expect(de('BATCH_SIN_OPERADOR', 'ASG-2')).toMatchObject({ severidad: 'BAJA' });
+    expect(de('BATCH_SIN_OPERADOR', 'ASG-1')).toBeUndefined(); // tiene operador asignado
+    expect(r.body.altas).toBeGreaterThanOrEqual(1);
+    expect(r.body.umbrales).toEqual({ rechazos_seguidos: 3, tasa_pct: 30, ventana_h: 24 });
+    expect(r.body.alertas[0].severidad).toBe('ALTA'); // las de severidad alta primero
+
+    // Subir el umbral a 4 rechazos seguidos: la alerta de racha desaparece sin tocar el código.
+    expect((await put('/api/ajustes', { alerta_rechazos_seguidos: 4 }, 'admin')).status).toBe(200);
+    const r2 = await request(app).get('/api/alertas').set(auth('supervisor'));
+    expect(r2.body.alertas.find((a: any) => a.tipo === 'RECHAZOS_SEGUIDOS' && a.batch === 'ASG-1')).toBeUndefined();
+    expect((await put('/api/ajustes', { alerta_rechazos_seguidos: 3 }, 'admin')).status).toBe(200);
+  });
+
+  it.each([
+    ['rechazos seguidos bajo el mínimo', { alerta_rechazos_seguidos: 1 }],
+    ['porcentaje de rechazo bajo el mínimo', { alerta_tasa_pct: 4 }],
+    ['porcentaje sobre 100', { alerta_tasa_pct: 101 }],
+    ['ventana sobre una semana', { alerta_ventana_h: 169 }],
+  ])('422: umbral de alerta inválido (%s)', async (_n, body) => {
+    expect((await put('/api/ajustes', body, 'admin')).status).toBe(422);
+  });
+
+  it('informe CSV de inspecciones: formato para Excel, filtros y registro en auditoría', async () => {
+    const r = await request(app).get('/api/informes/inspecciones?formato=csv').set(auth('supervisor'));
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toMatch(/text\/csv/);
+    expect(r.headers['content-disposition']).toMatch(/attachment; filename="inspecciones_\d{8}\.csv"/);
+    expect(r.text.startsWith('\uFEFFFecha y hora;ID externo;Lote;Batch;Receta;Ángulo (°);Resultado;Operador;Motivo')).toBe(true);
+    expect(r.text).toMatch(/ASG-OK-1;[^;]*;ASG-1;R-55;12,000;APROBADO;Operador de turno;/);
+    const rech = await request(app).get('/api/informes/inspecciones?formato=csv&estado=RECHAZADO').set(auth('admin'));
+    expect(rech.text).toContain('ASG-RE-1');
+    expect(rech.text).not.toContain('ASG-OK-1');
+    expect(await db.get("SELECT 1 FROM auditoria WHERE accion='INFORME_EXPORTADO'")).toBeTruthy();
+    for (const mala of ['', '?formato=xls', '?formato=csv&estado=OTRO', '?formato=csv&desde=ayer']) {
+      expect((await request(app).get(`/api/informes/inspecciones${mala}`).set(auth('supervisor'))).status, mala).toBe(422);
+    }
+  });
+
+  it('informes PDF (inspecciones, ranking y gestión) y CSV de ranking', async () => {
+    for (const ruta of ['/api/informes/inspecciones?formato=pdf', '/api/informes/ranking?formato=pdf&periodo=30d', '/api/informes/gestion?periodo=7d']) {
+      const r = await request(app).get(ruta).set(auth('supervisor')).buffer(true).parse(binario);
+      expect(r.status, ruta).toBe(200);
+      expect(r.headers['content-type']).toBe('application/pdf');
+      expect(r.headers['content-disposition']).toMatch(/attachment; filename="[a-z_]+_\d{8}\.pdf"/);
+      expect((r.body as Buffer).subarray(0, 5).toString()).toBe('%PDF-');
+      expect((r.body as Buffer).subarray(-6).toString()).toContain('%%EOF');
+    }
+    const csv = await request(app).get('/api/informes/ranking?formato=csv&periodo=24h').set(auth('supervisor'));
+    expect(csv.status).toBe(200);
+    expect(csv.text).toContain('Posición;Operador;Activo;Batches asignados;Inspecciones;Aprobadas;Rechazadas;Sin receta;Tasa de aprobación (%)');
+    expect(csv.text).toMatch(/1;Operador de turno;Sí;1;7;3;4;0;42,9/);
+    expect((await request(app).get('/api/informes/ranking?formato=csv&periodo=siempre').set(auth('supervisor'))).status).toBe(422);
+    expect((await request(app).get('/api/informes/gestion?periodo=x').set(auth('supervisor'))).status).toBe(422);
+  });
+
+  it('el generador de CSV neutraliza fórmulas y escapa comillas y separadores', () => {
+    expect(celdaCsv('=1+1')).toBe("'=1+1");
+    expect(celdaCsv('@SUMA(A1)')).toBe("'@SUMA(A1)");
+    expect(celdaCsv('a;b')).toBe('"a;b"');
+    expect(celdaCsv('dijo "hola"')).toBe('"dijo ""hola"""');
+    expect(celdaCsv('-5,3')).toBe('-5,3'); // número negativo legítimo
+    expect(celdaCsv(null)).toBe('');
+    expect(crearCsv(['a', 'b'], [[1, 'x']])).toBe('\uFEFFa;b\r\n1;x\r\n');
+  });
+
+  it('el generador de PDF pagina tablas largas y conserva tildes y ñ', () => {
+    const filas = Array.from({ length: 200 }, (_, i) => [`Fila ${i}`, 'Ñandú ° ó']);
+    const pdf = crearPdf([{ tipo: 'titulo', texto: 'Prueba' }, { tipo: 'tabla', columnas: [{ titulo: 'A', ancho: 10 }, { titulo: 'B', ancho: 12 }], filas }], 'pie').toString('latin1');
+    expect(pdf.startsWith('%PDF-1.4')).toBe(true);
+    expect(Number(/\/Count (\d+)/.exec(pdf)![1])).toBeGreaterThanOrEqual(3);
+    expect(pdf).toContain('%%EOF');
   });
 });

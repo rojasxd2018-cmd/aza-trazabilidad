@@ -13,15 +13,31 @@ export interface Ajustes {
   bloqueo_min: number;
   /** Largo mínimo de las claves nuevas. */
   min_clave: number;
+  /** Rechazos consecutivos en un batch que disparan una alerta. */
+  alerta_rechazos_seguidos: number;
+  /** Porcentaje de rechazo de un batch (en la ventana) que dispara una alerta. */
+  alerta_tasa_pct: number;
+  /** Ventana de tiempo, en horas, que miran las alertas. */
+  alerta_ventana_h: number;
 }
 
-export const AJUSTES_PREDETERMINADOS: Ajustes = { max_intentos: 5, bloqueo_min: 15, min_clave: 10 };
+export const AJUSTES_PREDETERMINADOS: Ajustes = {
+  max_intentos: 5,
+  bloqueo_min: 15,
+  min_clave: 10,
+  alerta_rechazos_seguidos: 3,
+  alerta_tasa_pct: 30,
+  alerta_ventana_h: 24,
+};
 
 /** Rangos permitidos [mínimo, máximo]; evitan configuraciones que dejen el sistema inutilizable. */
 export const AJUSTES_LIMITES: Record<keyof Ajustes, [number, number]> = {
   max_intentos: [1, 20],
   bloqueo_min: [1, 1440],
   min_clave: [8, 64],
+  alerta_rechazos_seguidos: [2, 20],
+  alerta_tasa_pct: [5, 100],
+  alerta_ventana_h: [1, 168],
 };
 
 export const CLAVES_AJUSTES = Object.keys(AJUSTES_PREDETERMINADOS) as (keyof Ajustes)[];

@@ -109,12 +109,14 @@ export async function registrarInspeccion(db: Db, fuente: { id: number; nombre: 
   }
 
   const fecha = c.fecha_hora ? new Date(c.fecha_hora).toISOString() : nowIso();
+  // La inspección queda atribuida al operador que tiene asignado el batch en este momento (si lo hay).
+  const asignado = await db.get<{ id_operador: number }>('SELECT id_operador FROM asignacion_batch WHERE id_batch=? AND vigente=1', batch.id_batch);
   const out = await db.tx(async () => {
     const estado = await db.get<{ id_estado: number }>('SELECT id_estado FROM estado_inspeccion WHERE nombre=?', ESTADO_POR_RESULTADO[resultado]);
     const ins = await db.run(
       'INSERT INTO inspeccion (id_batch, id_usuario, id_estado, id_fuente, id_externo, fecha_inicio, fecha_fin, operador_origen, carpeta_origen) VALUES (?,?,?,?,?,?,?,?,?)',
       batch.id_batch,
-      null,
+      asignado?.id_operador ?? null,
       estado!.id_estado,
       fuente.id,
       c.id_externo,

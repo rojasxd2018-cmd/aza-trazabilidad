@@ -4,7 +4,7 @@ import { useAuth } from '../App';
 import { Estado, Head, Msg, useAccion, useApi } from '../ui';
 
 interface Lote { id_lote: number; codigo: string; descripcion: string | null; fecha_creacion: string; batches: number }
-interface Batch { id_batch: number; codigo: string; estado: string; cantidad_palanquillas: number; id_lote: number; lote: string; id_receta: number | null; receta: string | null; inspecciones: number }
+interface Batch { id_batch: number; codigo: string; estado: string; cantidad_palanquillas: number; id_lote: number; lote: string; id_receta: number | null; receta: string | null; inspecciones: number; id_operador: number | null; operador: string | null }
 interface Receta { id_receta: number; codigo: string; descripcion: string; activa: boolean }
 
 const ESTADOS = ['PLANIFICADO', 'EN_PROCESO', 'FINALIZADO', 'CANCELADO'];
@@ -16,6 +16,8 @@ export default function Lotes() {
   const lotes = useApi<Lote[]>('/api/lotes');
   const batches = useApi<Batch[]>('/api/batches');
   const recetas = useApi<Receta[]>('/api/recetas');
+  const operadores = useApi<{ id: number; nombre: string }[]>('/api/operadores');
+  const aA = useAccion();
   const aL = useAccion();
   const aB = useAccion();
   const [lote, setLote] = useState({ codigo: '', descripcion: '' });
@@ -44,6 +46,13 @@ export default function Lotes() {
       return 'Batch guardado';
     });
   };
+
+  const asignar = (id: number, valor: string) =>
+    aA.run(async () => {
+      await api(`/api/batches/${id}/operador`, { method: 'PUT', body: { id_operador: valor ? Number(valor) : null } });
+      batches.reload();
+      return valor ? 'Operador asignado al batch' : 'Se quitó la asignación del batch';
+    });
 
   const editar = (x: Batch) => setB({ id_batch: x.id_batch, codigo: x.codigo, id_lote: x.id_lote, id_receta: x.id_receta ? String(x.id_receta) : '', cantidad: String(x.cantidad_palanquillas), estado: x.estado });
 
@@ -92,21 +101,29 @@ export default function Lotes() {
           </form>
         )}
         <Msg ok={aB.ok} err={aB.err} />
+        <Msg ok={aA.ok} err={aA.err} />
         <div className="tablewrap">
           <table>
-            <thead><tr><th>Batch</th><th>Lote</th><th>Receta</th><th className="num">Palanquillas</th><th>Estado</th><th className="num">Inspecciones</th>{edita && <th />}</tr></thead>
+            <thead><tr><th>Batch</th><th>Lote</th><th>Receta</th><th className="num">Palanquillas</th><th>Estado</th><th className="num">Inspecciones</th><th>Operador asignado</th>{edita && <th />}</tr></thead>
             <tbody>
               {batches.data?.map((x) => (
                 <tr key={x.id_batch}>
                   <td className="mono">{x.codigo}</td><td className="mono">{x.lote}</td><td>{x.receta ?? <span className="pill SIN_RECETA">SIN RECETA</span>}</td>
                   <td className="num">{x.cantidad_palanquillas}</td><td><span className="pill neutral">{x.estado}</span></td><td className="num">{x.inspecciones}</td>
+                  <td>
+                    <select aria-label={`Operador del batch ${x.codigo}`} value={x.id_operador ?? ''} disabled={aA.busy} onChange={(e) => asignar(x.id_batch, e.target.value)} style={{ width: 'auto', minWidth: 150 }}>
+                      <option value="">Sin asignar</option>
+                      {x.id_operador != null && !operadores.data?.some((o) => o.id === x.id_operador) && <option value={x.id_operador}>{x.operador} (inactivo)</option>}
+                      {operadores.data?.map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}
+                    </select>
+                  </td>
                   {edita && <td><button className="btn small" onClick={() => editar(x)}>Editar</button></td>}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {!edita && <p className="hint">Como supervisor tienes acceso de solo lectura.</p>}
+        {!edita && <p className="hint">Como supervisor puedes asignar operadores a los batches; el resto es de solo lectura.</p>}
       </Estado>
     </>
   );

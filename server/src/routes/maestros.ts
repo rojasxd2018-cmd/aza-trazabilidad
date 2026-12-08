@@ -220,7 +220,9 @@ export function maestrosRouter(db: Db, _cfg: Config) {
       await db.all(
         `SELECT b.id_batch, b.codigo, b.estado, b.cantidad_palanquillas, b.fecha_inicio, b.fecha_fin,
                 b.id_lote, l.codigo AS lote, b.id_receta, r.codigo AS receta,
-                (SELECT COUNT(*) FROM inspeccion i WHERE i.id_batch=b.id_batch) AS inspecciones
+                (SELECT COUNT(*) FROM inspeccion i WHERE i.id_batch=b.id_batch) AS inspecciones,
+                (SELECT a.id_operador FROM asignacion_batch a WHERE a.id_batch=b.id_batch AND a.vigente=1) AS id_operador,
+                (SELECT u.nombre || ' ' || u.apellido FROM asignacion_batch a JOIN usuario u ON u.id_usuario=a.id_operador WHERE a.id_batch=b.id_batch AND a.vigente=1) AS operador
          FROM batch b JOIN lote l ON l.id_lote=b.id_lote LEFT JOIN receta r ON r.id_receta=b.id_receta
          ORDER BY b.codigo`,
       ),

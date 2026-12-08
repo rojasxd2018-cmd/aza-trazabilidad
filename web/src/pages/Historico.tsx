@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api, fdt, fnum } from '../api';
-import { Drawer, Estado, Head, Msg, Pill, useAccion, useApi } from '../ui';
+import { Drawer, Estado, Exportar, Head, Msg, Pill, useAccion, useApi } from '../ui';
 
 interface Fila { id: number; id_externo: string; fecha: string; batch: string; lote: string; receta: string | null; angulo: number; estado: string }
 interface Lista { total: number; page: number; pageSize: number; items: Fila[] }
@@ -28,6 +28,8 @@ export default function Historico() {
   if (aplicado.hasta) qs.set('hasta', new Date(`${aplicado.hasta}T23:59:59.999`).toISOString());
   for (const k of ['lote', 'receta', 'estado'] as const) if (aplicado[k]) qs.set(k, aplicado[k]);
 
+  const qf = new URLSearchParams(qs); // mismos filtros, sin paginación, para exportar todo lo filtrado
+  qf.delete('page'); qf.delete('pageSize');
   const lista = useApi<Lista>(`/api/inspecciones?${qs}`);
   const lotes = useApi<{ codigo: string }[]>('/api/lotes');
   const recetas = useApi<{ codigo: string }[]>('/api/recetas');
@@ -77,6 +79,8 @@ export default function Historico() {
           </table>
         </div>
         <div className="pager">
+          <Exportar path={`/api/informes/inspecciones?${qf}`} base="inspecciones" />
+          <span className="sp" />
           <span className="hint">{lista.data?.total ?? 0} inspecciones · página {page} de {paginas}</span>
           <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Anterior</button>
           <button className="btn small" disabled={page >= paginas} onClick={() => setPage(page + 1)}>Siguiente</button>

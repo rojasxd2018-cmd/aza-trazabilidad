@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, fdt } from '../api';
 import { Estado, Head, Msg, useAccion, useApi } from '../ui';
 
-type Clave = 'max_intentos' | 'bloqueo_min' | 'min_clave';
+type Clave = 'max_intentos' | 'bloqueo_min' | 'min_clave' | 'alerta_rechazos_seguidos' | 'alerta_tasa_pct' | 'alerta_ventana_h';
 interface Resp {
   valores: Record<Clave, number>;
   predeterminados: Record<Clave, number>;
@@ -14,7 +14,11 @@ const CAMPOS: { k: Clave; etiqueta: string; ayuda: string }[] = [
   { k: 'max_intentos', etiqueta: 'Intentos fallidos antes de bloquear', ayuda: 'Cantidad de claves incorrectas seguidas que bloquean la cuenta.' },
   { k: 'bloqueo_min', etiqueta: 'Minutos de bloqueo', ayuda: 'Tiempo que la cuenta queda bloqueada; luego se desbloquea sola.' },
   { k: 'min_clave', etiqueta: 'Largo mínimo de la clave', ayuda: 'Se aplica a las claves nuevas; las claves ya creadas no cambian.' },
+  { k: 'alerta_rechazos_seguidos', etiqueta: 'Alerta: rechazos seguidos en un batch', ayuda: 'Cuántas inspecciones rechazadas consecutivas disparan una alerta.' },
+  { k: 'alerta_tasa_pct', etiqueta: 'Alerta: % de rechazo de un batch', ayuda: 'Porcentaje de rechazo (con al menos 5 inspecciones evaluadas) que dispara una alerta.' },
+  { k: 'alerta_ventana_h', etiqueta: 'Alertas: ventana de tiempo (horas)', ayuda: 'Cuántas horas hacia atrás se revisan los datos para generar alertas.' },
 ];
+const CLAVES: Clave[] = CAMPOS.map((c) => c.k);
 
 /** Parámetros de seguridad editables sin tocar el código (administrador). */
 export default function Ajustes() {
@@ -24,11 +28,7 @@ export default function Ajustes() {
 
   useEffect(() => {
     if (data) {
-      setF({
-        max_intentos: String(data.valores.max_intentos),
-        bloqueo_min: String(data.valores.bloqueo_min),
-        min_clave: String(data.valores.min_clave),
-      });
+      setF(Object.fromEntries(CLAVES.map((k) => [k, String(data.valores[k])])) as Record<Clave, string>);
     }
   }, [data]);
 
@@ -38,26 +38,22 @@ export default function Ajustes() {
     acc.run(async () => {
       await api('/api/ajustes', {
         method: 'PUT',
-        body: { max_intentos: Number(f.max_intentos), bloqueo_min: Number(f.bloqueo_min), min_clave: Number(f.min_clave) },
+        body: Object.fromEntries(CLAVES.map((k) => [k, Number(f[k])])),
       });
       reload();
-      return 'Parámetros guardados. Se aplican desde el próximo intento de ingreso.';
+      return 'Parámetros guardados. Se aplican de inmediato.';
     });
   };
 
   const predeterminados = () => {
     if (data) {
-      setF({
-        max_intentos: String(data.predeterminados.max_intentos),
-        bloqueo_min: String(data.predeterminados.bloqueo_min),
-        min_clave: String(data.predeterminados.min_clave),
-      });
+      setF(Object.fromEntries(CLAVES.map((k) => [k, String(data.predeterminados[k])])) as Record<Clave, string>);
     }
   };
 
   return (
     <>
-      <Head title="Parámetros de seguridad" tags="CU-08 · R/F 01, 03 · RNF 01, 02" />
+      <Head title="Parámetros de seguridad y alertas" tags="CU-08 · R/F 01, 03 · RNF 01, 02" />
       <Estado error={error} loading={loading} data={data}>
         {data && f && (
           <form className="panel grid" onSubmit={guardar}>

@@ -56,6 +56,29 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return body as T;
 }
 
+/** Descarga un archivo (PDF/CSV) de la API con la sesión actual y lo entrega al navegador. */
+export async function descargar(path: string, nombre: string): Promise<void> {
+  const go = () => fetch(path, { credentials: 'same-origin', headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
+  let r = await go();
+  if (r.status === 401) {
+    const u = await refrescar();
+    if (!u) { onSessionLost(); throw new ApiError(401, 'Sesión vencida'); }
+    r = await go();
+  }
+  if (!r.ok) {
+    const b = await parse(r);
+    throw new ApiError(r.status, (b && b.error) || `Error ${r.status}`, b);
+  }
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nombre;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 export async function login(correo: string, clave: string): Promise<Usuario> {
   const r = await fetch('/auth/login', {
     method: 'POST',

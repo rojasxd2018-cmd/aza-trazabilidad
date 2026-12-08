@@ -11,8 +11,10 @@ import type { Db } from './db.js';
 import { adminRouter } from './routes/admin.js';
 import { authRouter } from './routes/auth.js';
 import { dashboardRouter } from './routes/dashboard.js';
+import { informesRouter } from './routes/informes.js';
 import { inspeccionesRouter } from './routes/inspecciones.js';
 import { maestrosRouter } from './routes/maestros.js';
+import { operacionesRouter } from './routes/operaciones.js';
 import { authApiKey, authenticate } from './security.js';
 
 export function buildApp(db: Db, cfg: Config) {
@@ -56,6 +58,8 @@ export function buildApp(db: Db, cfg: Config) {
   api.use(inspeccionesRouter(db, cfg));
   api.use(dashboardRouter(db, cfg));
   api.use(maestrosRouter(db, cfg));
+  api.use(operacionesRouter(db, cfg));
+  api.use(informesRouter(db, cfg));
   api.use(adminRouter(db, cfg));
   app.use('/api', api);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));

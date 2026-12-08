@@ -28,6 +28,9 @@ const ajustesSchema = z
     max_intentos: rango('max_intentos', 'Intentos fallidos'),
     bloqueo_min: rango('bloqueo_min', 'Minutos de bloqueo'),
     min_clave: rango('min_clave', 'Largo mínimo de clave'),
+    alerta_rechazos_seguidos: rango('alerta_rechazos_seguidos', 'Rechazos seguidos para alertar'),
+    alerta_tasa_pct: rango('alerta_tasa_pct', 'Porcentaje de rechazo para alertar'),
+    alerta_ventana_h: rango('alerta_ventana_h', 'Ventana de alertas (horas)'),
   })
   .strict()
   .refine((p) => Object.values(p).some((v) => v !== undefined), { message: 'Nada que cambiar' });
