@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Db } from './db.js';
+import { detenerPorAngulo } from './flujo.js';
 import { nowIso } from './security.js';
 
 /** Contrato de la API de carga (CU-09, R/F 08, 11 y 14). */
@@ -39,7 +40,13 @@ const ESTADO_POR_RESULTADO: Record<string, string> = {
  * (tambien las rechazadas) en `carga_cruda`; la inspeccion validada va a las
  * tablas relacionales. Respuestas: 201 guardada, 409 repetida, 422 rechazada.
  */
-export async function registrarInspeccion(db: Db, fuente: { id: number; nombre: string }, raw: unknown): Promise<RespuestaCarga> {
+export async function registrarInspeccion(
+  db: Db,
+  fuente: { id: number; nombre: string },
+  raw: unknown,
+  /** `flujo: false` desactiva la detención automática de línea (la usa la siembra de datos de ejemplo). */
+  opciones: { flujo?: boolean } = {},
+): Promise<RespuestaCarga> {
   const guardarCruda = async (codigo: number, error: string | null, idExterno: string | null) => {
     await db.run(
       'INSERT INTO carga_cruda (id_fuente, id_externo, recibido, payload, codigo_http, error) VALUES (?,?,?,?,?,?)',
@@ -84,6 +91,7 @@ export async function registrarInspeccion(db: Db, fuente: { id: number; nombre: 
   let resultado: 'APROBADO' | 'RECHAZADO' | 'SIN_RECETA';
   let motivo: string;
   let discrepancia = false;
+  let tolerancia: { valor_min: number; valor_max: number } | undefined;
   if (batch.id_receta == null) {
     resultado = 'SIN_RECETA';
     motivo = 'El batch no tiene receta asociada; no se puede evaluar contra tolerancias.';
@@ -92,6 +100,7 @@ export async function registrarInspeccion(db: Db, fuente: { id: number; nombre: 
       "SELECT valor_min, valor_max FROM parametro_receta WHERE id_receta=? AND nombre='TOLERANCIA_ANGULAR'",
       batch.id_receta,
     );
+    tolerancia = tol;
     if (tol) {
       // El sistema es la fuente de verdad: el resultado siempre se calcula con la tolerancia de la receta
       // (limites incluidos). Si la fuente informa otro resultado, no se acepta y queda constancia en el motivo.
@@ -137,6 +146,11 @@ export async function registrarInspeccion(db: Db, fuente: { id: number; nombre: 
         c.imagen.frame,
         c.imagen.fps,
       );
+    }
+    // Estación óptica: una medición fuera de tolerancia detiene la línea del batch (etapa 3 del flujo).
+    if (opciones.flujo !== false && resultado === 'RECHAZADO' && tolerancia) {
+      const n = (await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM inspeccion WHERE id_batch=?', batch.id_batch))!.n;
+      await detenerPorAngulo(db, { id_batch: batch.id_batch, codigo: c.batch, estado: batch.estado }, c.medicion_angular, tolerancia, Number(n));
     }
     return ins.id;
   });

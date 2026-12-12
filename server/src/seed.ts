@@ -97,7 +97,7 @@ export async function seedDemo(db: Db) {
       batch: b[0],
       medicion_angular: ang,
       fecha_hora: new Date(t).toISOString(),
-    });
+    }, { flujo: false }); // datos históricos: no deben dejar batches detenidos en el flujo en vivo
   }
 
   const rech = await db.get<{ id_inspeccion: number; fecha_inicio: string }>(

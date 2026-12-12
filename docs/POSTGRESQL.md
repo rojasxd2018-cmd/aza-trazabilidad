@@ -10,7 +10,7 @@ embebido (pruebas automaticas y desarrollo local). Ambos motores comparten el mi
 - PostgreSQL gestionado (RDS) aporta respaldos automaticos, acceso restringido por grupo de seguridad y conexion cifrada (TLS).
 
 ## Modelo
-- 19 tablas y 8 indices: script completo en `server/sql/schema.postgres.sql` (se genera desde `server/src/db.ts`).
+- 23 tablas y 10 indices: script completo en `server/sql/schema.postgres.sql` (se genera desde `server/src/db.ts`).
 - Claves primarias `IDENTITY`, claves foraneas, `UNIQUE` y `CHECK` (rangos de angulo, estados, largos de texto).
 - Indices: por fecha, batch y estado de inspeccion; batch por lote y receta; medicion y observacion por inspeccion; auditoria por fecha.
 

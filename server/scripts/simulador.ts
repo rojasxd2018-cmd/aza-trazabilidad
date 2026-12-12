@@ -4,6 +4,8 @@
  *
  *   npm run simular -- --n 10 --intervalo 2000
  *   npm run simular -- --invalido      (envia casos que deben dar 409 y 422)
+ *   npm run simular -- --batch B-0417 --fuera   (todas las mediciones al batch indicado; --fuera las manda
+ *                                                fuera de tolerancia para detener la linea en el flujo en vivo)
  *
  * Variables: AZA_URL (http://localhost:3000), AZA_API_KEY (clave de la fuente).
  */
@@ -13,7 +15,9 @@ const args = process.argv.slice(2);
 const val = (n: string, d: number) => (args.includes(`--${n}`) ? Number(args[args.indexOf(`--${n}`) + 1]) : d);
 const n = val('n', 5);
 const intervalo = val('intervalo', 1000);
-const batches = ['B-0411', 'B-0412', 'B-0413', 'B-0414', 'B-0415', 'B-0417', 'B-0418'];
+const batchArg = args.includes('--batch') ? args[args.indexOf('--batch') + 1] : undefined;
+const batches = batchArg ? [batchArg] : ['B-0411', 'B-0412', 'B-0413', 'B-0414', 'B-0415', 'B-0417', 'B-0418'];
+const siempreFuera = args.includes('--fuera');
 
 async function enviar(body: unknown) {
   const r = await fetch(`${URL_BASE}/api/v1/inspecciones`, {
@@ -36,7 +40,7 @@ if (args.includes('--invalido')) {
   await enviar({ id_externo: `SIM-${sufijo}-4`, batch: 'B-0417', medicion_angular: 'abc' }); // 422 tipo
 } else {
   for (let i = 1; i <= n; i++) {
-    const fuera = Math.random() < 0.2;
+    const fuera = siempreFuera || Math.random() < 0.2;
     await enviar({
       id_externo: `SIM-${sufijo}-${String(i).padStart(3, '0')}`,
       batch: batches[Math.floor(Math.random() * batches.length)],

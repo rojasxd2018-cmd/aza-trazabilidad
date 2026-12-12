@@ -100,3 +100,37 @@ dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; margin: 0; 
   .last { grid-template-columns: 1fr; } .params { grid-template-columns: 1fr 1fr; }
 }
 @media (prefers-reduced-motion: no-preference) { .drawer { animation: in 0.18s ease-out; } @keyframes in { from { transform: translateX(24px); } to { transform: none; } } }
+
+/* ---- Flujo de proceso industrial en vivo (pages/FlujoProceso.tsx) ---- */
+.fl-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; }
+.fl-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; }
+.fl-step { position: relative; text-align: center; padding: 0 4px; }
+.fl-step::after { content: ''; position: absolute; top: 13px; left: 50%; width: 100%; height: 2px; background: var(--line); }
+.fl-step:last-child::after { display: none; }
+.fl-step.done::after { background: var(--good); }
+.fl-dot { position: relative; z-index: 1; display: grid; place-items: center; width: 28px; height: 28px; margin: 0 auto 6px; border-radius: 50%; border: 2px solid var(--line); background: var(--surface); color: var(--muted); font-weight: 600; font-size: 0.8rem; }
+.fl-step.done .fl-dot { background: var(--good); border-color: var(--good); color: var(--surface); }
+.fl-step.now .fl-dot { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); box-shadow: 0 0 0 4px var(--accent-soft); }
+.fl-step b { display: block; font-size: 0.84rem; } .fl-step small { display: block; color: var(--muted); font-size: 0.74rem; }
+.fl-step.now small { color: var(--accent); font-weight: 600; }
+.fl-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; align-items: start; }
+.fl-dial { background: #151c26; color: #e7ecf1; border-radius: 8px; padding: 14px; text-align: center; }
+.fl-dial > small { display: block; text-align: left; color: #9fb0c8; font-size: 0.74rem; letter-spacing: 0.05em; text-transform: uppercase; }
+.fl-dial svg { width: 100%; max-width: 300px; height: auto; }
+.fl-dial .ang { font-family: var(--mono); font-size: 2.2rem; line-height: 1.1; }
+.fl-dial .ok { color: #5fcb93; } .fl-dial .mal { color: #f2918a; } .fl-dial .nd { color: #9fb0c8; }
+.fl-dial .cuentas { color: #9fb0c8; font-size: 0.8rem; margin-top: 6px; }
+.fl-track { background: var(--surface-2); border-radius: 999px; height: 8px; overflow: hidden; } .fl-fill { background: var(--accent); height: 100%; }
+.fl-acc { border-radius: 8px; padding: 14px; border: 1px solid var(--line); display: grid; gap: 10px; }
+.fl-acc.linea { background: var(--warn-bg); border-color: transparent; }
+.fl-acc.calidad { background: var(--accent-soft); border-color: transparent; }
+.fl-avisos { display: grid; gap: 8px; margin-top: 12px; }
+.fl-aviso { border: 1px solid var(--line); border-left-width: 3px; background: var(--surface-2); border-radius: 6px; padding: 8px 12px; }
+.fl-aviso.sistema { border-left-color: var(--bad); } .fl-aviso.cierre { border-left-color: var(--good); }
+.fl-aviso header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 0.76rem; color: var(--muted); margin-bottom: 2px; }
+.fl-aviso header b { color: var(--fg); }
+.fl-send { display: grid; grid-template-columns: 170px 150px minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+@media (max-width: 760px) {
+  .fl-top, .fl-cols, .fl-send { grid-template-columns: 1fr; }
+  .fl-step small { display: none; }
+}

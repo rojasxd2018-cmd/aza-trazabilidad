@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ROLNAME, type Rol, type Usuario, login as apiLogin, logout as apiLogout, refrescar, setSessionLostHandler } from './api';
 import Cambio from './pages/CambioClave';
+import FlujoProceso from './pages/FlujoProceso';
 import Dashboard from './pages/Dashboard';
 import Ajustes from './pages/Ajustes';
 import Alertas from './pages/Alertas';
@@ -33,9 +34,9 @@ function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 const NAV: Record<Rol, [string, string][]> = {
-  OPERADOR: [['/recientes', 'Resultados recientes'], ['/mis-trabajos', 'Mis trabajos']],
-  SUPERVISOR: [['/dashboard', 'Dashboard'], ['/alertas', 'Alertas'], ['/ranking', 'Ranking de operadores'], ['/historico', 'Histórico'], ['/recetas', 'Recetas'], ['/lotes', 'Lotes y batches']],
-  ADMINISTRADOR: [['/dashboard', 'Dashboard'], ['/alertas', 'Alertas'], ['/ranking', 'Ranking de operadores'], ['/historico', 'Histórico'], ['/recetas', 'Recetas'], ['/lotes', 'Lotes y batches'], ['/usuarios', 'Usuarios y roles'], ['/ajustes', 'Parámetros de seguridad']],
+  OPERADOR: [['/recientes', 'Resultados recientes'], ['/flujo', 'Flujo en vivo'], ['/mis-trabajos', 'Mis trabajos']],
+  SUPERVISOR: [['/dashboard', 'Dashboard'], ['/flujo', 'Flujo en vivo'], ['/alertas', 'Alertas'], ['/ranking', 'Ranking de operadores'], ['/historico', 'Histórico'], ['/recetas', 'Recetas'], ['/lotes', 'Lotes y batches']],
+  ADMINISTRADOR: [['/dashboard', 'Dashboard'], ['/flujo', 'Flujo en vivo'], ['/alertas', 'Alertas'], ['/ranking', 'Ranking de operadores'], ['/historico', 'Histórico'], ['/recetas', 'Recetas'], ['/lotes', 'Lotes y batches'], ['/usuarios', 'Usuarios y roles'], ['/ajustes', 'Parámetros de seguridad']],
 };
 export const inicioDe = (r: Rol) => (r === 'OPERADOR' ? '/recientes' : '/dashboard');
 
@@ -91,6 +92,7 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/simulador" element={<Simulador />} />
           <Route path="/recientes" element={<Privada><Recientes /></Privada>} />
+          <Route path="/flujo" element={<Privada><FlujoProceso /></Privada>} />
           <Route path="/mis-trabajos" element={<Privada><MisTrabajos /></Privada>} />
           <Route path="/dashboard" element={<Privada><Dashboard /></Privada>} />
           <Route path="/alertas" element={<Privada><Alertas /></Privada>} />

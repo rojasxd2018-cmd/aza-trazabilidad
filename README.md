@@ -57,6 +57,7 @@ Clave de API del simulador (fuente `simulador-01`): `aza_demo_simulador_01_clave
 | Lotes y batches | admin edita · supervisor lee | CU-07 |
 | Usuarios y roles · fuentes de captura · auditoría · registro de cargas | admin | CU-08 |
 | Simulador de captura (`/simulador`, usa clave de API) | sistema de captura | CU-09 |
+| Flujo en vivo (`/flujo`): 5 etapas, estación óptica 0°–360° y canal de avisos entre roles | operador, supervisor, admin | ver «Flujo de proceso en vivo» |
 
 El menú cambia por rol, **pero la restricción real está en el servidor**: si un operador abre `/usuarios`, la API responde 403 y queda auditado.
 
@@ -158,3 +159,26 @@ la aplicación, por lo que no requiere migración en RDS.
   administrador en «Parámetros de seguridad».
 - **Informes:** PDF y CSV del detalle de inspecciones (respeta los filtros del histórico) y del ranking, e informe de gestión en
   PDF desde el dashboard (`/api/informes/inspecciones|ranking|gestion`). Cada exportación queda en la auditoría (`INFORME_EXPORTADO`).
+
+## Flujo de proceso en vivo
+
+Vista `/flujo` y rutas `/api/flujo/...` (`server/src/routes/flujo.ts`, dominio en `server/src/flujo.ts`). Cada batch recorre cinco etapas y
+**cada acción solo la puede hacer su rol y solo desde la etapa que corresponde** (el servidor lo valida; la vista solo muestra los botones permitidos):
+
+| Etapa | Qué pasa | Quién actúa | Ruta |
+|---|---|---|---|
+| 1 Ingeniería y orden | Se emite la orden (lote, batch, receta vigente, objetivo) y se libera a la línea; también se libera un batch `PLANIFICADO` | administrador | `POST /api/flujo/ordenes` · `POST …/batches/:codigo/liberar` |
+| 2 Trefilado y cámara | La estación óptica (API de carga) mide el ángulo. Una medición **RECHAZADA** detiene la línea y publica un aviso automático | sistema de captura | `POST /api/v1/inspecciones` (gancho en `captura.ts`) |
+| 3 Ajuste en línea | Con la línea detenida, el operador ingresa un ángulo **dentro de la tolerancia de la receta** y el detalle del ajuste mecánico | operador (el asignado, o cualquiera si el batch no tiene asignación) | `POST …/recalibrar` |
+| 4 Control de calidad | Valida la recalibración y aprueba la calidad | supervisor | `POST …/calidad` |
+| 5 Cierre y auditoría | Cierra el batch (`FINALIZADO`); el administrador puede reabrirlo con un motivo | supervisor · administrador | `POST …/cerrar` · `POST …/reabrir` |
+
+El **canal de avisos** (`POST …/avisos`) está abierto a los tres roles, con origen, destino, tipo y hora; el destino viene preseleccionado según el rol.
+Todas las transiciones quedan en la auditoría (`ORDEN_LIBERADA`, `FLUJO_RECALIBRADO`, `FLUJO_CALIDAD_APROBADA`, `FLUJO_CERRADO`, `FLUJO_REABIERTO`).
+
+Decisiones de diseño: el estado del flujo vive en tablas nuevas (`flujo_batch`, `flujo_aviso`), sin modificar las existentes, así que
+se crean solas al iniciar también en una base PostgreSQL ya en uso. Los batches anteriores a este módulo se derivan de `batch.estado`
+sin escribir nada. La recalibración **no inventa inspecciones**: queda registrada como ajuste del batch y en el aviso. La tolerancia sale
+siempre de la receta (no se edita en la orden). Las mediciones que llegan con la línea ya detenida se guardan, pero no duplican la detención.
+
+Para verlo en acción: libera una orden como administrador y luego `npm run simular -- --batch B-0421 --fuera --n 1` (el batch indicado debe existir).
